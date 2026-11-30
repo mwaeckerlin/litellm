@@ -1,6 +1,8 @@
 # the official LiteLLM image, published by BerriAI for amd64 and arm64; it
 # brings Python, LiteLLM and the unprivileged user nonroot (uid 65532)
 FROM ghcr.io/berriai/litellm:main-latest AS build
+# the base image can end with an unprivileged user; the install steps run as root
+USER root
 COPY requirements.txt /tmp/mysubs/requirements.txt
 # pip exists only for this install: the base image ships none, and the runtime
 # stays as upstream built it

@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-01 **1.0.1**
+    - The image and the test stack build on the current official LiteLLM image, which now ends with an unprivileged user: the build steps that create directories and install the plugin run as root, and the image still starts as `nonroot`
+
 - 2026-11-30 **1.0.0**
     - LiteLLM from the official image with the plugin litellm-mysubs 0.1.19: a proxy administrator opens the page `/mysubs` with the master key, or after the sign-in to the LiteLLM UI on a proxy with a database, connects a ChatGPT subscription there, and its models are served like any other model
     - Behind a reverse proxy under a path prefix such as `/litellm` (`SERVER_ROOT_PATH`), the UI and the subscription page work under the prefix, while the clients keep calling `/v1` without it
