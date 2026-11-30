@@ -1,0 +1,6 @@
+{
+  "models": [
+    {"slug": "gpt-5.5", "display_name": "GPT-5.5", "visibility": "list"},
+    {"slug": "gpt-5.5-internal-e2e", "display_name": "GPT-5.5 internal", "visibility": "hide"}
+  ]
+}

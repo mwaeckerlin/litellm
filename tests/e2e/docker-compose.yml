@@ -1,0 +1,208 @@
+# End-to-end stack of tests/run-e2e.sh: the built image mwaeckerlin/litellm
+# with the allowlist and the Prometheus callback, on a subscription volume the
+# seed fills; the OpenAI endpoints it reaches are the simulator, under their
+# real names on a network without a route out. The keys, passwords and tokens
+# are values of this test stack only. tests/run-e2e.sh names the project after
+# the checkout, so two checkouts never share a stack, and gives the images
+# built here local names of the checkout (LITELLM_E2E_ID), which the run removes
+# when it built them.
+
+services:
+  openai-simulator:
+    build: simulator
+    image: litellm-e2e-simulator-${LITELLM_E2E_ID:-local}
+    user: "65532:65532"
+    # port 443 for the unprivileged user of the simulator
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    volumes:
+      - test-ca:/test-ca
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys; sys.exit(0 if os.path.exists('/test-ca/ca-bundle.pem') else 1)"]
+      interval: 2s
+      retries: 90
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      upstream:
+        aliases:
+          - chatgpt.com
+          - auth.openai.com
+          - api.openai.com
+
+  seed:
+    image: litellm-e2e-simulator-${LITELLM_E2E_ID:-local}
+    user: "65532:65532"
+    command: ["/simulator/seed.py"]
+    volumes:
+      - mysubs:/home/nonroot/.litellm/mysubs
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+
+  litellm:
+    image: mwaeckerlin/litellm
+    user: "65532:65532"
+    command: ["--config", "/etc/litellm/e2e.yaml", "--port", "4000"]
+    configs:
+      - source: litellm
+        target: /etc/litellm/e2e.yaml
+    environment:
+      LITELLM_MASTER_KEY_FILE: /run/secrets/master_key
+      SSL_CERT_FILE: /test-ca/ca-bundle.pem
+      # the price table that ships with LiteLLM; the stack has no route out
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      # short limits, so the checks of a silent OpenAI end within seconds
+      SIWC_HTTP_TIMEOUT_S: "5"
+      SIWC_RESPONSE_TIMEOUT_S: "5"
+    secrets:
+      - master_key
+    volumes:
+      - mysubs:/home/nonroot/.litellm/mysubs
+      - test-ca:/test-ca:ro
+    depends_on:
+      openai-simulator:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - upstream
+      - client
+
+  # the same image under the path prefix /litellm behind the reverse proxy
+  # `proxy`, with the database and the user of the sign-in to the LiteLLM UI
+  litellm-prefix:
+    image: mwaeckerlin/litellm
+    user: "65532:65532"
+    command: ["--config", "/etc/litellm/e2e.yaml", "--port", "4000"]
+    configs:
+      - source: litellm
+        target: /etc/litellm/e2e.yaml
+    environment:
+      LITELLM_MASTER_KEY_FILE: /run/secrets/master_key
+      SERVER_ROOT_PATH: /litellm
+      DATABASE_URL_FILE: /run/secrets/database_url
+      UI_USERNAME: e2e-admin
+      UI_PASSWORD_FILE: /run/secrets/ui_password
+      SSL_CERT_FILE: /test-ca/ca-bundle.pem
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    secrets:
+      - master_key
+      - database_url
+      - ui_password
+    volumes:
+      - mysubs-prefix:/home/nonroot/.litellm/mysubs
+      - test-ca:/test-ca:ro
+    depends_on:
+      openai-simulator:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - upstream
+      - client
+      - database
+
+  # Traefik with the route of README «Behind a Reverse Proxy», under the host
+  # name of its labels
+  proxy:
+    build: proxy
+    image: litellm-e2e-proxy-${LITELLM_E2E_ID:-local}
+    user: "65534:65534"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      client:
+        aliases:
+          - swarm-01
+
+  # the database of litellm-prefix, the image a deployment runs
+  postgres:
+    image: postgres:latest
+    user: postgres
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+      POSTGRES_DB: litellm
+    secrets:
+      - database_password
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "litellm", "-d", "litellm"]
+      interval: 2s
+      retries: 90
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - database
+
+  # Chromium and Firefox with pytest: the administrator's browser, which
+  # reaches the proxies, the reverse proxy and the simulated sign-in page of
+  # OpenAI; it stays up, and tests/run-e2e.sh runs pytest in it once per browser
+  browser:
+    build: browser
+    image: litellm-e2e-browser-${LITELLM_E2E_ID:-local}
+    user: tester
+    entrypoint: ["python", "-I", "-c", "import signal; signal.pause()"]
+    init: true
+    environment:
+      LITELLM_E2E_MASTER_KEY: ${LITELLM_E2E_MASTER_KEY}
+      LITELLM_E2E_UI_USERNAME: e2e-admin
+      LITELLM_E2E_UI_PASSWORD: ${LITELLM_E2E_UI_PASSWORD}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_PREFIX_URL: http://swarm-01:8080/litellm
+      LITELLM_PREFIX_API_URL: http://litellm-prefix:4000
+      SIMULATOR_CA: /test-ca/ca-bundle.pem
+    volumes:
+      - test-ca:/test-ca:ro
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - client
+      - upstream
+
+  # the HTTP client of the test, on the network of the proxies only; it stays
+  # up, and every request of tests/run-e2e.sh runs in it as request.py
+  client:
+    image: litellm-e2e-simulator-${LITELLM_E2E_ID:-local}
+    user: "65532:65532"
+    entrypoint: ["python", "-I", "-c", "import signal; signal.pause()"]
+    init: true
+    environment:
+      LITELLM_E2E_MASTER_KEY: ${LITELLM_E2E_MASTER_KEY}
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - client
+
+configs:
+  litellm:
+    content: |
+      litellm_settings:
+        callbacks: ["mysubs_allowlist.proxy_handler_instance", "prometheus"]
+
+secrets:
+  master_key:
+    environment: LITELLM_E2E_MASTER_KEY
+  database_url:
+    environment: LITELLM_E2E_DATABASE_URL
+  database_password:
+    environment: LITELLM_E2E_DATABASE_PASSWORD
+  ui_password:
+    environment: LITELLM_E2E_UI_PASSWORD
+
+networks:
+  upstream:
+    internal: true
+  client:
+    internal: true
+  database:
+    internal: true
+
+volumes:
+  mysubs:
+  mysubs-prefix:
+  test-ca:

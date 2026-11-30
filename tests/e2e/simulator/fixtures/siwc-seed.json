@@ -1,0 +1,9 @@
+{
+  "host_id": "urn:uuid:5e1f0c3a-9d2b-4c7e-8a41-3b6f2d9e7c10",
+  "client_id": "oaiapp_e2e-seeded",
+  "subject": "user-e2e-seeded",
+  "email": "admin@example.org",
+  "access_token": "e2e-siwc-seeded-access-token-of-the-test-stack",
+  "refresh_token": "e2e-siwc-seeded-refresh-token-of-the-test-stack",
+  "id_token": "e2e-siwc-seeded-id-token-of-the-test-stack"
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@mwaeckerlin/litellm",
+  "version": "1.0.0",
+  "description": "LiteLLM with subscription logins through litellm-mysubs, limited to the providers that permit them",
+  "scripts": {
+    "build": "docker compose build",
+    "build:doc": "plantuml -tsvg -o doc README.md ARCHITECTURE.md",
+    "start": "docker compose up --build --force-recreate --remove-orphans",
+    "start:daemon": "docker compose up -d --build --force-recreate --remove-orphans",
+    "start:dev": "docker compose up --build --force-recreate --remove-orphans",
+    "stop": "docker compose down",
+    "deploy": "docker compose push litellm",
+    "test": "bash tests/run-all.sh",
+    "test:docs": "bash tests/docs-contract.sh",
+    "test:compose": "bash tests/compose-contract.sh",
+    "test:audit": "npm run build && bash tests/audit.sh mwaeckerlin/litellm",
+    "test:image": "npm run build && bash tests/image-contract.sh mwaeckerlin/litellm",
+    "test:e2e": "npm run build && bash tests/run-e2e.sh"
+  }
+}

@@ -1,0 +1,19 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Dependency directories
+node_modules/
+
+# test results and pictures of the layout written by the tests
+build/
+
+# Python
+__pycache__/
+*.pyc
+
+# dotenv environment variable files
+.env
+.env.*
+!.env.sample

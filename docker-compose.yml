@@ -1,0 +1,58 @@
+services:
+  litellm:
+    image: mwaeckerlin/litellm
+    build:
+      context: .
+      # always try to pull a newer base: the rolling main-latest of the
+      # official LiteLLM image carries its fixes
+      pull: true
+    user: "65532:65532"
+    environment:
+      LITELLM_MASTER_KEY_FILE: /run/secrets/litellm_master_key
+      # the database of LiteLLM, which the sign-in at /ui needs; empty: none
+      DATABASE_URL_FILE: ${DATABASE_URL:+/run/secrets/database_url}
+      # the sign-in at /ui (default admin, and the master key as password)
+      UI_USERNAME:
+      UI_PASSWORD_FILE: ${UI_PASSWORD:+/run/secrets/ui_password}
+      # the path prefix a reverse proxy forwards, such as /litellm; empty: none
+      SERVER_ROOT_PATH:
+      # mount path of the subscription page (default /mysubs)
+      MYSUBS_PATH:
+      # comma separated providers that may be connected (default openai-codex,openai-siwc)
+      MYSUBS_PROVIDERS:
+    secrets:
+      - litellm_master_key
+      - database_url
+      - ui_password
+    volumes:
+      - mysubs:/home/nonroot/.litellm/mysubs
+    ports:
+      - "${LITELLM_BIND_ADDRESS:-127.0.0.1}:${LITELLM_PORT:-4000}:4000"
+    security_opt:
+      - no-new-privileges:true
+    # no capability, and a root file system that only the volume and these memory
+    # file systems write to: LiteLLM copies its UI to /var/lib/litellm and caches
+    # under the home of its user
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/lib/litellm:uid=65532,gid=65532
+      - /home/nonroot/.cache:uid=65532,gid=65532
+    restart: unless-stopped
+
+# compose writes each value of .env into a file under /run/secrets, so it does
+# not show in the environment of the container; .env.sample names them all
+secrets:
+  litellm_master_key:
+    environment: LITELLM_MASTER_KEY
+  database_url:
+    environment: DATABASE_URL
+  ui_password:
+    environment: UI_PASSWORD
+
+volumes:
+  # credentials.json and models.json of litellm-mysubs and siwc.json of
+  # «Sign in with ChatGPT», mode 0600
+  mysubs:

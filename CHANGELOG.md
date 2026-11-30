@@ -1,0 +1,18 @@
+# Changelog
+
+- 2026-11-30 **1.0.0**
+    - LiteLLM from the official image with the plugin litellm-mysubs 0.1.19: a proxy administrator opens the page `/mysubs` with the master key, or after the sign-in to the LiteLLM UI on a proxy with a database, connects a ChatGPT subscription there, and its models are served like any other model
+    - Behind a reverse proxy under a path prefix such as `/litellm` (`SERVER_ROOT_PATH`), the UI and the subscription page work under the prefix, while the clients keep calling `/v1` without it
+    - Only the subscription providers of `MYSUBS_PROVIDERS` can be connected, by default ChatGPT alone; Claude and Google Antigravity subscriptions are refused, because their providers forbid the login in third-party tools
+    - The credentials and the applied models persist on the volume `mysubs`, readable by the proxy's user alone
+    - A subscription whose login died answers 401 with the provider's message; the Prometheus metrics `litellm_mysubs_connected` (per provider, 1 or 0) and `litellm_mysubs_failed_requests_total` (per provider, model and HTTP status) show it for an alert, and a wrong key of the proxy is not counted as a failure of the subscription
+    - «Sign in with ChatGPT», OpenAI's own sign-in for open-source apps, beside the Codex login: the card «Use your ChatGPT plan» connects a ChatGPT plan with «Continue with ChatGPT», its models are served as `siwc/<model>` with streaming, tools and images, its tokens renew by themselves, a usage limit answers 429 with the link to the usage settings, and «Sign out» ends the session at OpenAI
+    - A sign-in that goes wrong names its reason and stores nothing; an OpenAI that fails or stays silent keeps the sign-in and answers 503 with the reason; after «Sign out» the plan's model names are refused, also while the Codex login is connected
+    - The image starts on the current official LiteLLM image again: its entrypoint moved to `/app/docker-entrypoint.sh`, and the start looks there before the place of the earlier releases
+    - Every route of the subscription page answers 401 without a credential, with a wrong key and with a forged session cookie, and 403 for a session of another role than `proxy_admin`; a state-changing request that only the session cookie authenticates and that does not come from the page itself answers 403 «cross-site request refused»
+    - A credential of a provider outside `MYSUBS_PROVIDERS` is handed out and stored by no credential store of litellm-mysubs, a deposit for such a provider answers 403 naming `MYSUBS_PROVIDERS`, and a credential store class the allowlist does not limit stops the start
+    - With `MYSUBS_DISABLE_AUTH=1` the start warns that the page and all its routes are open to every client that reaches the port; the README names the consequence and the residual risk of the cross-site check
+    - The stack runs the service without any capability and with a read-only root file system
+    - `siwc.json` is written to disk before it replaces the old file, and an empty one is an error naming the file
+    - `npm run test:audit` audits the Python requirements of the image and of the browser tests and every package of the built image with pip-audit in a throwaway container; the e2e stack builds its images under local names of the checkout and removes the ones it built
+    - The master key, the database address and the passwords can come from Docker secrets (`<name>_FILE`), and `npm start` hands them over that way

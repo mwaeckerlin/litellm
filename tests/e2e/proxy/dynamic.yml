@@ -1,0 +1,13 @@
+# The labels of README «Behind a Reverse Proxy» as a file: the same router rule
+# and the port 4000 of the service, no StripPrefix; nothing else is routed.
+http:
+  routers:
+    litellm:
+      rule: "Host(`swarm-01`) && PathPrefix(`/litellm`)"
+      entryPoints: [web]
+      service: litellm
+  services:
+    litellm:
+      loadBalancer:
+        servers:
+          - url: "http://litellm-prefix:4000"

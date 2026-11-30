@@ -1,0 +1,4 @@
+# the configuration the image starts with when the deployment passes none:
+# litellm-mysubs with the provider allowlist of MYSUBS_PROVIDERS
+litellm_settings:
+  callbacks: ["mysubs_allowlist.proxy_handler_instance"]

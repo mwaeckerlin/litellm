@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+tests
+doc
+build
+*.md
+# credentials of a local environment never enter a build context
+.env
+.env.*
+**/.env
+**/.env.*
+*.pem
+*.key
