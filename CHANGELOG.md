@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-01 **1.0.4**
+    - A push cancels the running pipeline of an earlier commit of the same branch
+
 - 2026-12-01 **1.0.3**
     - The dialog after the first «Sign in with ChatGPT» says what to do next: choose «See models», select the models to make available on this proxy, and choose «Apply»
 
