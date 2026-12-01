@@ -157,4 +157,49 @@ try:
 except siwc.SignInError as error:
     report("an empty siwc.json is an error", "empty" in str(error), str(error))
 
+# the menu entry in the bundle of the LiteLLM UI: litellm-mysubs writes the names `a.jsx` and
+# `V.KeyRound`, which only one build declares, and the UI then fails to render
+import re
+
+from litellm_mysubs.ui import menu
+
+BUNDLE = 'x{key:"experimental",page:"experimental",label:"shell.nav.items.experimental",icon:(0,s.jsx)(F.f,{...st}),children:[{key:"prompts",page:"prompts"'
+EARLIER = 'x{key:"experimental",page:"experimental",label:"Experimental",icon:(0,a.jsx)($.FlaskConical,{...e0}),children:[{key:"prompts"'
+injected = menu.inject(BUNDLE)
+report(
+    "the menu entry takes the icon names of the bundle",
+    injected.ok and "icon:(0,s.jsx)(F.f,{...st}),external_url:" in injected.chunk and "a.jsx" not in injected.chunk and "KeyRound" not in injected.chunk,
+    injected.chunk,
+)
+injected = menu.inject(EARLIER)
+report("the menu entry takes the icon names of an earlier bundle", injected.ok and "icon:(0,a.jsx)($.FlaskConical,{...e0}),external_url:" in injected.chunk, injected.chunk)
+report("a menu without an icon of its item is refused without an error", not menu.inject('x{key:"experimental",children:[').ok)
+real = menu.patched_chunk()
+entry = re.search(r'\{key:"mysubs",page:"mysubs",label:"MySubs",icon:(.*?),external_url', real.chunk or "")
+original = menu.find_menu_chunk(menu.find_ui_root()).read_text("utf-8") if menu.find_ui_root() else ""
+report(
+    "the menu entry in the installed bundle uses an icon the bundle declares",
+    real.ok and entry is not None and original.count(entry.group(1)) >= 1,
+    f"{real.reason}; {entry and entry.group(1)}",
+)
+
+# a model the sign-in removed is unknown to the Router, as a name never applied is: the
+# Router keeps a removed name in `deployment_names`, and the route then answers 429
+import litellm
+from litellm.proxy import proxy_server
+
+NAME = "siwc/gpt-5.5"
+router = litellm.Router(
+    model_list=[{"model_name": "keep/b", "litellm_params": {"model": "openai/b", "api_key": "k"}, "model_info": {"id": "keep/b"}}]
+)
+proxy_server.llm_router = router
+siwc.apply_models(["gpt-5.5"])
+registry = router.registry()
+report("an applied model is a name of the Router", NAME in router.get_model_names() and NAME in registry.names(kind="deployment_names"))
+siwc.apply_models([])
+report("a removed model is no name of the Router", NAME not in router.get_model_names())
+report("a removed model is no deployment name of the Router", NAME not in registry.names(kind="deployment_names"), str(registry.names(kind="deployment_names")))
+report("a removed model is not recognized by the Router", not registry.resolve(NAME, kind="recognized"))
+report("the deployment of another owner stays", "keep/b" in router.get_model_names() and "openai/b" in registry.names(kind="deployment_names"))
+
 sys.exit(1 if FAILED else 0)

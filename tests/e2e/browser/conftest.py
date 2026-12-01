@@ -91,6 +91,7 @@ def capture_layout(page: Page, state: str):
             outside = page.evaluate(
                 """() => { const width = document.documentElement.clientWidth;
                     return [...document.querySelectorAll('section.card *, dialog[open] *')]
+                    .filter(node => !node.checkVisibility || node.checkVisibility())
                     .filter(node => { const box = node.getBoundingClientRect();
                         return box.width > 0 && (box.left < 0 || box.right > width + 0.5); })
                     .map(node => { const box = node.getBoundingClientRect();
@@ -188,7 +189,8 @@ def open_page(page: Page, url: str):
         try:
             return page.goto(url)
         except PlaywrightError as error:
-            if attempt == 2 or not ("NS_BINDING_ABORTED" in str(error) or "ERR_ABORTED" in str(error)):
+            interrupted = any(text in str(error) for text in ("NS_BINDING_ABORTED", "ERR_ABORTED", "interrupted by another navigation"))
+            if attempt == 2 or not interrupted:
                 raise
             page.wait_for_load_state()
 

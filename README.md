@@ -46,7 +46,7 @@ Not connected, the card shows the chip «not connected», the sentence «Complet
 
 A chat completion to `siwc/<slug>` is sent to `POST https://api.openai.com/v1/responses` with `store: false` and `stream: true`, which the route requires ([Preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)); a client that asks without streaming gets the whole answer once the stream reached `response.completed`. System and developer messages become `instructions`, because the route refuses system messages. The fields the route refuses are left out of the request: `temperature`, `top_p`, `max_tokens` and `max_completion_tokens` (the route refuses `max_output_tokens`), `user`, `metadata` and every other field of a chat request without a counterpart there. Function tools pass, with their tool calls and tool results in both directions; image parts pass as `input_image`, and `reasoning_effort` becomes `reasoning.effort`. Audio parts and tools other than functions are left out.
 
-Only an applied model is served: a name `siwc/<slug>` that is not applied, also every name after **Sign out**, answers 404 «openai-siwc: siwc/<slug> is not applied on this proxy», and no other subscription answers it.
+Only an applied model is served: a name `siwc/<slug>` that is not applied, also every name after **Sign out**, answers 400 «Invalid model name passed in model=siwc/<slug>» from LiteLLM, like every unknown model name, and no other subscription answers it. The image removes the name of an unapplied model from the `deployment_names` of the Router, which only ever adds to that list; with the name in it LiteLLM 1.113 answered 429 «No deployments available for selected model».
 
 | Answer of OpenAI | Status for the client |
 | --- | --- |

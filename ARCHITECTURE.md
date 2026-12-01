@@ -256,7 +256,7 @@ The [identity service](#identity-service) documents [Sign in with ChatGPT](#sign
 | An administrator connects a forbidden provider | 403 naming `MYSUBS_PROVIDERS`, nothing stored | `tests/run-e2e.sh` |
 | A credential of a forbidden provider lies on the volume | not shown, not renewed, its model not served | `tests/run-e2e.sh` |
 | The provider refuses token and refresh token | 401 to the client, subscription disconnected, `litellm_mysubs_connected` from 1 to 0, both failed requests counted | `tests/run-e2e.sh` |
-| A client calls a subscription model with a wrong key of the proxy | refused by the proxy (400 «No connected db.» without a database, 401 with one), not counted as a failure of the subscription | `tests/run-e2e.sh` |
+| A client calls a subscription model with a wrong key of the proxy | refused by the proxy (401 «Invalid proxy server token passed» without a database, 401 with one), not counted as a failure of the subscription | `tests/run-e2e.sh` |
 | An administrator opens the page in a browser without a key or session | 401 with a box for an administrator key, no card | `tests/e2e/browser` |
 | An administrator gives the page the master key, connects ChatGPT and applies a model | the model answers the clients | `tests/e2e/browser` |
 | The same under `SERVER_ROOT_PATH=/litellm` with a database, after the sign-in at `/litellm/ui` | every address of the page stays under `/litellm`, the clients call `/v1` without it | `tests/e2e/browser` |

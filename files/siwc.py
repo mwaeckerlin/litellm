@@ -797,7 +797,21 @@ def apply_models(slugs: list[str]) -> int:
     if router is None:
         return 0
     kept = [d for d in (router.model_list or []) if (d.get("model_info") or {}).get("managed_by") != MANAGED_BY]
+    gone = {
+        (d.get("litellm_params") or {}).get("model")
+        for d in (router.model_list or [])
+        if (d.get("model_info") or {}).get("managed_by") == MANAGED_BY
+    } - {MODEL_PREFIX + slug for slug in slugs}
     router.set_model_list(kept + [deployment(slug) for slug in slugs])
+    # The Router only ever adds to `deployment_names`, and a name that stays there is routed to
+    # the Router as a specific deployment, which answers 429 «No deployments available» for a
+    # model that was removed. Without it the name is unknown, as a name never applied is.
+    stale = [name for name in gone if name]
+    if stale and hasattr(router, "deployment_names"):
+        still_named = {(d.get("litellm_params") or {}).get("model") for d in (router.model_list or [])}
+        router.deployment_names = [
+            name for name in list(router.deployment_names) if name not in stale or name in still_named
+        ]
     return len(slugs)
 
 

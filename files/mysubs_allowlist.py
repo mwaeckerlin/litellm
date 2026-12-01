@@ -70,6 +70,9 @@ _PATH: Final = re.compile(r"(?:/[A-Za-z0-9._~-]+)+")
 
 _MARK: Final = "_mysubs_allowlist_wrapped"
 
+#: the icon of the `experimental` menu item of the LiteLLM UI, with the names its bundle declares
+_MENU_ICON: Final = re.compile(r"icon:(\(0,[\w$]+\.jsx\)\([\w$.]+,\{\.\.\.[\w$]+\}\)),")
+
 
 class AllowlistError(ValueError):
     """A setting of the allowlist that is not valid."""
@@ -364,7 +367,7 @@ def install(environ: Mapping[str, str]) -> frozenset[str]:
     from fastapi import HTTPException
     from litellm_mysubs.catalog import selection
     from litellm_mysubs.credentials import oauth, store
-    from litellm_mysubs.ui import app, auth, service
+    from litellm_mysubs.ui import app, auth, menu, service
     from litellm_mysubs.ui import install as ui_install
 
     if prefix:
@@ -426,6 +429,32 @@ def install(environ: Mapping[str, str]) -> frozenset[str]:
         return admin_dependency
 
     _wrap(app, "admin_dependency", checked_against_cross_site)
+
+    def menu_entry_of_the_bundle(original: Callable[[str], Any]) -> Callable[[str], Any]:
+        # litellm-mysubs writes its menu entry with the names `a.jsx` and `V.KeyRound`, which
+        # only one build of the LiteLLM UI knows; in another build the first menu render
+        # throws and the whole UI answers «This page couldn't load». The entry takes the icon
+        # expression of the `experimental` item it stands in, whose names the bundle declares.
+        @functools.wraps(original)
+        def inject(source: str) -> Any:
+            if '{key:"mysubs"' in source:
+                return original(source)
+            match = menu._ANCHOR.search(source)
+            if match is None:
+                return original(source)
+            icon = _MENU_ICON.search(match.group(1))
+            if icon is None:
+                return menu.Injection(
+                    ok=False,
+                    reason=f"the icon of the experimental menu item was not found; the page is still at {menu.UI_PATH}/",
+                )
+            entry = f'{{key:"mysubs",page:"mysubs",label:"MySubs",icon:{icon.group(1)},external_url:"{menu.UI_PATH}/"}},'
+            end = match.end(1)
+            return menu.Injection(ok=True, chunk=source[:end] + entry + source[end:])
+
+        return inject
+
+    _wrap(menu, "inject", menu_entry_of_the_bundle)
 
     def guarded_flow(original: Callable[..., Any]) -> Callable[..., Any]:
         if inspect.iscoroutinefunction(original):

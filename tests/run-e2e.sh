@@ -510,11 +510,12 @@ group_metrics() {
         _fail "connected_gauge_1_while_connected" "$(head -n 1 <<< "${metrics_out}") $(grep '^litellm_mysubs_connected' <<< "${metrics_out}")"
     fi
     # the test stack has no database, so LiteLLM refuses a key other than the
-    # master key with 400 «No connected db.» (proxy/auth/user_api_key_auth.py of
-    # 1.109.0); with a database an unknown key answers 401
+    # master key with 401 «Invalid proxy server token passed. The key does not
+    # match the master key, and no database is configured to look up virtual keys»
+    # (LiteLLM 1.113; 1.109.0 answered 400 «No connected db.»)
     out=$(request --token "sk-not-a-key-of-this-proxy" --data "${CHAT}" POST "${PROXY}/v1/chat/completions")
     metrics_out=$(metrics)
-    if [[ "$(status_of "${out}")" == "400" && "${out}" == *"No connected db."* && "$(status_of "${metrics_out}")" == "200" ]] && ! grep -qE "${FAILED_SERIES}" <<< "${metrics_out}"; then
+    if [[ "$(status_of "${out}")" == "401" && "${out}" == *"Invalid proxy server token passed"* && "$(status_of "${metrics_out}")" == "200" ]] && ! grep -qE "${FAILED_SERIES}" <<< "${metrics_out}"; then
         _pass "wrong_proxy_key_not_counted"
     else
         _fail "wrong_proxy_key_not_counted" "$(head -n 1 <<< "${out}"); $(grep '^litellm_mysubs_failed_requests_total' <<< "${metrics_out}")"
@@ -855,7 +856,7 @@ group_outage() {
     # after «Sign out» the name of a model of the plan is refused, by no other
     # subscription answered
     out=$(request --key --data "${SIWC_CHAT}" POST "${PROXY}/v1/chat/completions")
-    if [[ "$(status_of "${out}")" == "404" && "${out}" == *"openai-siwc: siwc/gpt-5.5 is not applied on this proxy"* ]]; then
+    if [[ "$(status_of "${out}")" == "400" && "${out}" == *"Invalid model name passed in model=siwc/gpt-5.5"* ]]; then
         _pass "siwc_signed_out_model_refused"
     else
         _fail "siwc_signed_out_model_refused" "$(head -c 500 <<< "${out}")"

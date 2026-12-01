@@ -9,6 +9,7 @@ the plan once; See models lists the models the account shows, Rediscover reads
 them again, Apply serves them as siwc/<slug>, a client gets its answer from the
 plan, and Sign out ends the session at OpenAI and stops serving them."""
 import re
+import time
 from urllib.parse import parse_qs, urlparse
 
 import requests
@@ -150,6 +151,11 @@ def connect_choose_apply_and_sign_out(page: Page, page_url: str, api: str, *, fi
     page.locator(CARD + " button", has_text="Rediscover").click()
     expect(page.locator(CARD + " table tr")).to_have_count(1)
     expect(page.locator(CARD + " table tr").first.locator("input[type=checkbox]")).to_be_checked()
+    # the rows of the first list are already on the page when the click is made, so the
+    # request to OpenAI is waited for
+    deadline = time.time() + 60
+    while simulator_requests().count(LISTED) < listed + 1 and time.time() < deadline:
+        time.sleep(0.5)
     assert simulator_requests().count(LISTED) == listed + 1
     states("3-models")
     page.locator(CARD + " button.primary", has_text="Apply").click()
@@ -173,10 +179,11 @@ def connect_choose_apply_and_sign_out(page: Page, page_url: str, api: str, *, fi
     assert not after["connected"] and after["registered"] and after["applied"] == [], after
     models = requests.get(api + "/v1/models", headers={"Authorization": "Bearer " + MASTER_KEY}, timeout=60).json()
     assert MODEL not in [model["id"] for model in models["data"]], models
-    # the name of the plan's model is refused, and no other subscription answers it
+    # the name of the plan's model is refused like a name never applied, and no other
+    # subscription answers it
     refused = ask(api)
-    assert refused.status_code == 404, refused.text
-    assert "openai-siwc: siwc/gpt-5.5 is not applied on this proxy" in refused.json()["error"]["message"], refused.text
+    assert refused.status_code == 400, refused.text
+    assert "Invalid model name passed in model=siwc/gpt-5.5" in refused.json()["error"]["message"], refused.text
 
 
 def test_sign_in_with_chatgpt_through_the_key_box(page: Page):
