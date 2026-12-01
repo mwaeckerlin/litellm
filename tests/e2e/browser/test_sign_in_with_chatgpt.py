@@ -130,7 +130,10 @@ def connect_choose_apply_and_sign_out(page: Page, page_url: str, api: str, *, fi
     if first:
         # the first sign-in of this proxy confirms the use of the plan, once
         expect(welcome).to_be_visible()
-        expect(welcome.locator("h3")).to_have_text("You’re using your ChatGPT plan")
+        expect(welcome.locator("h3")).to_have_text("Your ChatGPT plan is connected")
+        expect(welcome.locator("p")).to_have_text(
+            "Choose ‘See models’, select the models to make available on this proxy, "
+            "then choose ‘Apply’. You can manage your plan usage in the ChatGPT settings.")
         states("2-first-sign-in")
         welcome.locator("button", has_text="Got it").click()
         expect(page.locator(CARD + " .chip.on")).to_have_text("connected")

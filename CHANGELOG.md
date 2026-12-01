@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-01 **1.0.3**
+    - The dialog after the first «Sign in with ChatGPT» says what to do next: choose «See models», select the models to make available on this proxy, and choose «Apply»
+
 - 2026-12-01 **1.0.2**
     - The LiteLLM UI renders again with the current official image: litellm-mysubs wrote its menu entry with names that only an earlier build of the UI declares, so every page of the UI, the sign-in included, answered «This page couldn’t load»; the entry now takes the icon of the menu item it stands in
     - After «Sign out» the models of the plan answer 400 «Invalid model name», as a name never applied does, where the current LiteLLM answered 429 «No deployments available»

@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/litellm",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "LiteLLM with subscription logins through litellm-mysubs, limited to the providers that permit them",
   "scripts": {
     "build": "docker compose build",

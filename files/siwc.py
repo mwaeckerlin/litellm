@@ -1297,9 +1297,9 @@ _DISCONNECT = """
 
 _WELCOME = """
 <dialog id="siwc-welcome">
-  <h3>You&rsquo;re using your ChatGPT plan</h3>
-  <p class="muted">Eligible AI requests of this proxy now use your ChatGPT plan. You can manage
-  the usage in the ChatGPT settings.</p>
+  <h3>Your ChatGPT plan is connected</h3>
+  <p class="muted">Choose &lsquo;See models&rsquo;, select the models to make available on this proxy, then
+  choose &lsquo;Apply&rsquo;. You can manage your plan usage in the ChatGPT settings.</p>
   <form method="post" action="{base}/siwc/welcomed"><button class="primary">Got it</button></form>
 </dialog>
 <script>
