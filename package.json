@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/litellm",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "LiteLLM with subscription logins through litellm-mysubs, limited to the providers that permit them",
   "scripts": {
     "build": "docker compose build",
@@ -13,8 +13,10 @@
     "test": "bash tests/run-all.sh",
     "test:docs": "bash tests/docs-contract.sh",
     "test:compose": "bash tests/compose-contract.sh",
-    "test:audit": "npm run build && bash tests/audit.sh mwaeckerlin/litellm",
-    "test:image": "npm run build && bash tests/image-contract.sh mwaeckerlin/litellm",
-    "test:e2e": "npm run build && bash tests/run-e2e.sh"
+    "test:run-all": "bash tests/run-all-contract.sh",
+    "test:audit": "bash tests/with-image.sh tests/audit.sh",
+    "test:image": "bash tests/with-image.sh tests/image-contract.sh",
+    "test:ownership": "bash tests/stack-ownership.sh",
+    "test:e2e": "bash tests/run-e2e.sh"
   }
 }

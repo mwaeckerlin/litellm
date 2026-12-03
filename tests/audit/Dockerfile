@@ -3,6 +3,8 @@
 # fails when it reports a vulnerability
 FROM python:3.12-slim
 RUN pip install --no-cache-dir pip-audit
+RUN useradd --create-home auditor
+USER auditor
 COPY --from=main requirements.txt /audit/image.txt
 COPY --from=browser requirements.txt /audit/browser.txt
 COPY --from=installed installed.txt /audit/installed.txt

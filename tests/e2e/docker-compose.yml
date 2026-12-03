@@ -1,16 +1,23 @@
-# End-to-end stack of tests/run-e2e.sh: the built image mwaeckerlin/litellm
+# End-to-end stack of tests/run-e2e.sh: the image of this checkout
 # with the allowlist and the Prometheus callback, on a subscription volume the
 # seed fills; the OpenAI endpoints it reaches are the simulator, under their
 # real names on a network without a route out. The keys, passwords and tokens
 # are values of this test stack only. tests/run-e2e.sh names the project after
-# the checkout, so two checkouts never share a stack, and gives the images
-# built here local names of the checkout (LITELLM_E2E_ID), which the run removes
-# when it built them.
+# the checkout, so two checkouts never share a stack. Every container carries the
+# owner of the checkout as the label litellm.e2e-owner, and the run of the machine
+# queue as claude.machine-run; the image under test is built here with a tag of the
+# checkout (E2E_IMAGE) alone, never with the product name, and every service that
+# runs it names that tag. All values come from tests/stack.sh through tests/run-e2e.sh.
+
+x-labels: &labels
+  claude.machine-run: ${PACTA_LOCK_HOLDER_MACHINE:-}
+  litellm.e2e-owner: ${E2E_OWNER:?run the stack through tests/run-e2e.sh}
 
 services:
   openai-simulator:
     build: simulator
-    image: litellm-e2e-simulator-${LITELLM_E2E_ID:-local}
+    labels: *labels
+    image: litellm-e2e-simulator-${E2E_OWNER:?run the stack through tests/run-e2e.sh}
     user: "65532:65532"
     # port 443 for the unprivileged user of the simulator
     sysctls:
@@ -31,7 +38,8 @@ services:
           - api.openai.com
 
   seed:
-    image: litellm-e2e-simulator-${LITELLM_E2E_ID:-local}
+    labels: *labels
+    image: litellm-e2e-simulator-${E2E_OWNER:?run the stack through tests/run-e2e.sh}
     user: "65532:65532"
     command: ["/simulator/seed.py"]
     volumes:
@@ -41,7 +49,11 @@ services:
     network_mode: none
 
   litellm:
-    image: mwaeckerlin/litellm
+    labels: *labels
+    image: ${E2E_IMAGE:?run the stack through tests/run-e2e.sh}
+    build:
+      context: ../..
+      pull: true
     user: "65532:65532"
     command: ["--config", "/etc/litellm/e2e.yaml", "--port", "4000"]
     configs:
@@ -74,7 +86,8 @@ services:
   # the same image under the path prefix /litellm behind the reverse proxy
   # `proxy`, with the database and the user of the sign-in to the LiteLLM UI
   litellm-prefix:
-    image: mwaeckerlin/litellm
+    labels: *labels
+    image: ${E2E_IMAGE:?run the stack through tests/run-e2e.sh}
     user: "65532:65532"
     command: ["--config", "/etc/litellm/e2e.yaml", "--port", "4000"]
     configs:
@@ -111,7 +124,8 @@ services:
   # name of its labels
   proxy:
     build: proxy
-    image: litellm-e2e-proxy-${LITELLM_E2E_ID:-local}
+    labels: *labels
+    image: litellm-e2e-proxy-${E2E_OWNER:?run the stack through tests/run-e2e.sh}
     user: "65534:65534"
     security_opt:
       - no-new-privileges:true
@@ -122,6 +136,7 @@ services:
 
   # the database of litellm-prefix, the image a deployment runs
   postgres:
+    labels: *labels
     image: postgres:latest
     user: postgres
     environment:
@@ -144,7 +159,8 @@ services:
   # OpenAI; it stays up, and tests/run-e2e.sh runs pytest in it once per browser
   browser:
     build: browser
-    image: litellm-e2e-browser-${LITELLM_E2E_ID:-local}
+    labels: *labels
+    image: litellm-e2e-browser-${E2E_OWNER:?run the stack through tests/run-e2e.sh}
     user: tester
     entrypoint: ["python", "-I", "-c", "import signal; signal.pause()"]
     init: true
@@ -167,7 +183,8 @@ services:
   # the HTTP client of the test, on the network of the proxies only; it stays
   # up, and every request of tests/run-e2e.sh runs in it as request.py
   client:
-    image: litellm-e2e-simulator-${LITELLM_E2E_ID:-local}
+    labels: *labels
+    image: litellm-e2e-simulator-${E2E_OWNER:?run the stack through tests/run-e2e.sh}
     user: "65532:65532"
     entrypoint: ["python", "-I", "-c", "import signal; signal.pause()"]
     init: true
@@ -194,15 +211,23 @@ secrets:
   ui_password:
     environment: LITELLM_E2E_UI_PASSWORD
 
+# the networks and volumes carry the owner as well: tests/stack.sh removes
+# nothing of the project that lacks it
 networks:
   upstream:
     internal: true
+    labels: *labels
   client:
     internal: true
+    labels: *labels
   database:
     internal: true
+    labels: *labels
 
 volumes:
   mysubs:
+    labels: *labels
   mysubs-prefix:
+    labels: *labels
   test-ca:
+    labels: *labels

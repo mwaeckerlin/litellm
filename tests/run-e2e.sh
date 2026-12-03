@@ -48,11 +48,12 @@
 #   --keep           leaves the stack running at the end
 #   --down           stops and removes the stack, and nothing else
 #
-# Needs the built image: `npm run build`.
+# Builds the image under test itself, under the tag of this checkout.
 
 set -uo pipefail
 # npm runs the script in the project directory; results and pictures go below it
 PROJECT_DIR="${PWD}"
+TESTS_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 DESIGN_OUT="${PROJECT_DIR}/build/design"
 RESULTS="${PROJECT_DIR}/build/test-results"
 JOURNAL="${RESULTS}/e2e.jsonl"
@@ -60,17 +61,10 @@ USED_UP="${RESULTS}/e2e-used-up"
 cd "$(dirname "$0")/e2e"
 mkdir -p "${RESULTS}"
 
-# the compose project of this checkout: a stack of another checkout keeps its own
-LITELLM_E2E_ID="$(printf '%s' "${PROJECT_DIR}" | sha256sum | cut -c1-8)"
-export LITELLM_E2E_ID
-PROJECT="litellm-e2e-${LITELLM_E2E_ID}"
-# the images this suite builds, with local names of the checkout; the run removes
-# the ones that did not exist when it started
-E2E_IMAGES=("litellm-e2e-simulator-${LITELLM_E2E_ID}" "litellm-e2e-proxy-${LITELLM_E2E_ID}" "litellm-e2e-browser-${LITELLM_E2E_ID}")
-CREATED_IMAGES=()
-for image in "${E2E_IMAGES[@]}"; do
-    docker image inspect "${image}" > /dev/null 2>&1 || CREATED_IMAGES+=("${image}")
-done
+# the compose project, the image under test and the owner label of this checkout:
+# a stack of another checkout keeps its own, and is never changed from here
+source "${TESTS_DIR}/stack.sh"
+PROJECT="litellm-e2e-${E2E_OWNER}"
 export LITELLM_E2E_MASTER_KEY="sk-e2e-master-key-of-the-test-stack"
 export LITELLM_E2E_DATABASE_PASSWORD="e2e-database-password-of-the-test-stack"
 export LITELLM_E2E_DATABASE_URL="postgresql://litellm:${LITELLM_E2E_DATABASE_PASSWORD}@postgres:5432/litellm"
@@ -98,6 +92,13 @@ usage() {
     echo "usage: tests/run-e2e.sh [--list] [--from <group>] [--to <group>] [--only <group>[,<group>…]] [--resume] [--browser-tests \"<ids>\"] [--reuse] [--sync] [--sync-from <directory>] [--keep] [--down]" >&2
     exit 2
 }
+# value <option> <number of arguments left>: an option without its value stops the run
+value() {
+    if [[ $2 -lt 2 ]]; then
+        echo "tests/run-e2e.sh: $1 needs a value" >&2
+        usage
+    fi
+}
 
 FROM="${GROUPS_IN_ORDER[0]}"
 TO="${GROUPS_IN_ORDER[-1]}"
@@ -116,14 +117,14 @@ while [[ $# -gt 0 ]]; do
                 echo "${group}  needs: ${NEEDS[${group}]:-nothing}  uses up: ${USES_UP[${group}]:-nothing}  proxies: ${PROXIES[${group}]:-litellm}"
             done
             exit 0 ;;
-        --from) FROM="${2:-}"; shift 2 ;;
-        --to) TO="${2:-}"; shift 2 ;;
-        --only) ONLY="${2:-}"; shift 2 ;;
+        --from) value "$1" $#; FROM="$2"; shift 2 ;;
+        --to) value "$1" $#; TO="$2"; shift 2 ;;
+        --only) value "$1" $#; ONLY="$2"; shift 2 ;;
         --resume) RESUME=yes; shift ;;
-        --browser-tests) BROWSER_TESTS="${2:-}"; shift 2 ;;
+        --browser-tests) value "$1" $#; BROWSER_TESTS="$2"; shift 2 ;;
         --reuse) REUSE=yes; shift ;;
         --sync) SYNC=yes; shift ;;
-        --sync-from) SYNC=yes; SYNC_FROM="$(cd "${PROJECT_DIR}" && cd "${2:-}" && pwd)" || usage; shift 2 ;;
+        --sync-from) value "$1" $#; SYNC=yes; SYNC_FROM="$(cd "${PROJECT_DIR}" && cd "$2" && pwd)" || usage; shift 2 ;;
         --keep) KEEP=yes; shift ;;
         --down) DOWN=yes; shift ;;
         *) usage ;;
@@ -139,13 +140,18 @@ index() {
     return 1
 }
 
-cleanup() { "${COMPOSE[@]}" down -v --remove-orphans > /dev/null 2>&1; rm -f "${USED_UP}"; }
-# remove_images: <image…> — the images of the stack, once its containers are gone
-remove_images() { [[ $# -eq 0 ]] || docker image rm "$@" > /dev/null 2>&1; }
-finish() { cleanup; remove_images "${CREATED_IMAGES[@]}"; }
+# one command of the stack of this checkout runs at a time, also --reuse and --down
+stack_use litellm-e2e docker-compose.yml
+# the end of a run: the stack and its images go, a failed removal fails the run
+# (a run that was green exits non-zero, a red one keeps its status)
+finish() {
+    local status=$?
+    rm -f "${USED_UP}"
+    stack_finish "${status}"
+}
 if [[ -n "${DOWN}" ]]; then
-    cleanup
-    remove_images "${E2E_IMAGES[@]}"
+    stack_down || exit 1
+    rm -f "${USED_UP}"
     exit 0
 fi
 
@@ -302,8 +308,16 @@ mark_used_up() { local item; for item in $1; do grep -qx "${item}" "${USED_UP}" 
 changed_code() {
     local file local_sum remote_sum changed=""
     for file in mysubs_allowlist.py siwc.py; do
-        local_sum=$(sha256sum "${SYNC_FROM}/${file}" | cut -d' ' -f1)
-        remote_sum=$("${COMPOSE[@]}" exec -T "$1" python -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "${CODE_PATH}/${file}" 2> /dev/null)
+        # a hash counts only from a measurement that succeeded and printed one
+        if ! local_sum=$(sha256sum "${SYNC_FROM}/${file}" | cut -d' ' -f1) || [[ ! "${local_sum}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "        ${SYNC_FROM}/${file} could not be hashed" >&2
+            return 2
+        fi
+        if ! remote_sum=$("${COMPOSE[@]}" exec -T "$1" python -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "${CODE_PATH}/${file}") \
+            || [[ ! "${remote_sum}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "        ${CODE_PATH}/${file} in $1 could not be hashed: ${remote_sum}" >&2
+            return 2
+        fi
         if [[ "${local_sum}" != "${remote_sum}" ]]; then
             "${COMPOSE[@]}" cp "${SYNC_FROM}/${file}" "$1:${CODE_PATH}/${file}" > /dev/null || return 2
             changed=yes
@@ -312,42 +326,88 @@ changed_code() {
     [[ -n "${changed}" ]]
 }
 
+# sync_code: <service> — copies the *.py of SYNC_FROM into the service and
+# restarts it where its copy changed; a copy or a restart that fails is the
+# result, since the process may still run the old code
+sync_code() {
+    local output
+    changed_code "$1"
+    case $? in
+        0) if ! output=$("${COMPOSE[@]}" restart "$1" 2>&1); then
+               echo "        $1: the restart after the copy of ${SYNC_FROM}/*.py failed: ${output}"
+               return 1
+           fi ;;
+        1) ;;
+        *) echo "        $1: ${SYNC_FROM}/*.py could not be compared with its code or copied into it"
+           return 1 ;;
+    esac
+}
+
+# step: <what> <command…> — runs a docker command of a reset or a fresh volume;
+# a failure prints the command's output and is the result
+step() {
+    local what="$1" output
+    shift
+    if ! output=$("$@" 2>&1); then
+        echo "        ${what} failed: ${output}"
+        return 1
+    fi
+}
+
 # reset: the seeded logins again, for a group that needs one another group used up
 reset_logins() {
     echo "        reset: the seed written again, the simulator reset, the proxy restarted"
-    "${COMPOSE[@]}" stop litellm > /dev/null 2>&1
-    "${COMPOSE[@]}" kill -s HUP openai-simulator > /dev/null 2>&1
-    "${COMPOSE[@]}" run --rm -T seed > /dev/null 2>&1 || return 1
-    "${COMPOSE[@]}" start litellm > /dev/null 2>&1 || return 1
+    step "the stop of litellm" "${COMPOSE[@]}" stop litellm || return 1
+    step "the reset of the simulator" "${COMPOSE[@]}" kill -s HUP openai-simulator || return 1
+    step "the seed" "${COMPOSE[@]}" run --rm -T seed || return 1
+    step "the start of litellm" "${COMPOSE[@]}" start litellm || return 1
     rm -f "${USED_UP}"
 }
 
 # fresh_prefix: litellm-prefix on an empty volume, so the browser of each
-# engine makes the first registration of that proxy
+# engine makes the first registration of that proxy; the volume is removed
+# only after a listing showed it is this checkout's
 fresh_prefix() {
-    "${COMPOSE[@]}" rm -sf litellm-prefix > /dev/null 2>&1
-    docker volume rm "${PROJECT}_mysubs-prefix" > /dev/null 2>&1
-    "${COMPOSE[@]}" up -d --no-deps litellm-prefix > /dev/null 2>&1 || return 1
-    if [[ -n "${SYNC}" ]] && changed_code litellm-prefix; then
-        "${COMPOSE[@]}" restart litellm-prefix > /dev/null 2>&1
+    local volume="${PROJECT}_mysubs-prefix" listing line
+    step "the removal of litellm-prefix" "${COMPOSE[@]}" rm -sf litellm-prefix || return 1
+    if ! listing=$(docker volume ls --filter "name=${volume}" --format '{{.Name}} {{.Label "litellm.e2e-owner"}}'); then
+        echo "        the volume ${volume} could not be looked up"
+        return 1
+    fi
+    while IFS= read -r line; do
+        [[ "${line%% *}" == "${volume}" ]] || continue
+        if [[ "${line#* }" != "${E2E_OWNER}" || "${line}" != *" "* ]]; then
+            echo "        the volume ${volume} is not this checkout's, so it stays"
+            return 1
+        fi
+        step "the removal of the volume ${volume}" docker volume rm "${volume}" || return 1
+    done <<< "${listing}"
+    step "the start of litellm-prefix" "${COMPOSE[@]}" up -d --no-deps litellm-prefix || return 1
+    if [[ -n "${SYNC}" ]]; then
+        sync_code litellm-prefix || return 1
     fi
     alive litellm-prefix
 }
 
 echo "==> LiteLLM end to end, project ${PROJECT}, run ${RUN_ID}: ${SELECTED[*]}"
 if [[ -n "${REUSE}" ]]; then
+    # only a stack whose every container carries this checkout's owner
+    stack_owned || exit 1
     if [[ -z "$("${COMPOSE[@]}" ps -q litellm 2> /dev/null)" ]]; then
         _fail "stack_running" "--reuse needs the stack of an earlier --keep"
         exit 1
     fi
 else
-    cleanup
+    # nothing starts after a cleanup that failed
+    stack_down || exit 1
+    rm -f "${USED_UP}"
 fi
 if [[ -z "${KEEP}" ]]; then
     trap finish EXIT
 fi
 if [[ -z "${REUSE}" ]]; then
-    "${COMPOSE[@]}" build openai-simulator browser proxy || exit 1
+    # the image under test is built here, under the tag of this checkout alone
+    "${COMPOSE[@]}" build litellm openai-simulator browser proxy || exit 1
     "${COMPOSE[@]}" up -d openai-simulator seed postgres litellm litellm-prefix proxy client browser || exit 1
 fi
 
@@ -364,18 +424,25 @@ if [[ -n "${SYNC}" ]]; then
     for need in ${NEEDS[${SELECTED[0]}]:-}; do
         used_up | grep -qx "${need}" && FIRST_RESETS=yes
     done
+    SYNCED=yes
     for service in "${NEEDED_PROXIES[@]}"; do
         changed_code "${service}"
         case $? in
             0) if [[ "${service}" == litellm && -n "${FIRST_RESETS}" ]]; then
                    echo "        ${service}: ${SYNC_FROM}/*.py copied, the reset of group ${SELECTED[0]} restarts it"
-               else
+               elif OUTPUT=$("${COMPOSE[@]}" restart "${service}" 2>&1); then
                    echo "        ${service}: ${SYNC_FROM}/*.py copied, restarted"
-                   "${COMPOSE[@]}" restart "${service}" > /dev/null 2>&1
+               else
+                   _fail "code_synced" "${service} could not be restarted after the copy of ${SYNC_FROM}/*.py: ${OUTPUT}"
+                   SYNCED=""
                fi ;;
-            2) _fail "code_synced" "${SYNC_FROM}/*.py could not be copied into ${service}" ;;
+            1) ;;
+            *) _fail "code_synced" "${SYNC_FROM}/*.py could not be compared with the code of ${service} or copied into it"
+               SYNCED="" ;;
         esac
     done
+    # no group runs where a proxy may still run the old code
+    [[ -n "${SYNCED}" ]] || exit 1
 fi
 for service in "${NEEDED_PROXIES[@]}"; do
     if alive "${service}"; then
@@ -388,17 +455,21 @@ done
 # -- the groups ------------------------------------------------------------------
 
 group_page() {
-    local log out
+    local log out id environment
     log=$("${COMPOSE[@]}" logs litellm 2>&1)
     if grep -q "mysubs_allowlist: providers allowed by MYSUBS_PROVIDERS: openai-codex,openai-siwc; page at /mysubs" <<< "${log}"; then
         _pass "plugin_loaded_with_allowlist"
     else
         _fail "plugin_loaded_with_allowlist" "$(tail -n 20 <<< "${log}")"
     fi
-    if ! grep -qF "${LITELLM_E2E_MASTER_KEY}" <<< "$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$("${COMPOSE[@]}" ps -q litellm)")"; then
-        _pass "master_key_not_in_the_environment"
-    else
+    if ! id=$(stack_container litellm 2>&1); then
+        _fail "master_key_not_in_the_environment" "${id}"
+    elif ! environment=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}"); then
+        _fail "master_key_not_in_the_environment" "docker inspect of the container ${id} failed"
+    elif grep -qF "${LITELLM_E2E_MASTER_KEY}" <<< "${environment}"; then
         _fail "master_key_not_in_the_environment" "docker inspect shows the master key"
+    else
+        _pass "master_key_not_in_the_environment"
     fi
     out=$(request --json GET "${PROXY}/mysubs/api/state")
     [[ "$(status_of "${out}")" == "401" ]] && _pass "mysubs_refuses_without_admin_key" || _fail "mysubs_refuses_without_admin_key" "${out}"
@@ -471,12 +542,17 @@ group_allowlist() {
 }
 
 group_recreate() {
-    local state models siwc_state
+    local state models siwc_state output
     # a recreated container finds the stored models and credentials on the
     # volume; it runs the code of the image, so a --sync copies it again
-    "${COMPOSE[@]}" up -d --no-deps --force-recreate litellm > /dev/null 2>&1
-    if [[ -n "${SYNC}" ]] && changed_code litellm; then
-        "${COMPOSE[@]}" restart litellm > /dev/null 2>&1
+    if ! output=$("${COMPOSE[@]}" up -d --no-deps --force-recreate litellm 2>&1); then
+        echo "FAIL: litellm could not be recreated, so no test runs"
+        echo "${output}"
+        exit 1
+    fi
+    if [[ -n "${SYNC}" ]] && ! sync_code litellm; then
+        _fail "volume_survives_recreate" "the recreated proxy did not get the code of ${SYNC_FROM}"
+        return
     fi
     if ! loaded; then
         _fail "volume_survives_recreate" "the recreated proxy did not load ${MODEL}"
@@ -922,7 +998,18 @@ group_browser() {
     local engine selection output status test
     # one pytest per browser with the whole selection; the browser stays open
     # for all its tests, and the container stays up for the whole run
-    "${COMPOSE[@]}" exec -T browser python -c 'import shutil, pathlib; shutil.rmtree(pathlib.Path.home() / "design", ignore_errors=True)'
+    local design="yes"
+    # the pictures of an earlier run go first, so none of them counts as one of
+    # this run; only a directory that is not there needs no removal
+    if ! output=$("${COMPOSE[@]}" exec -T browser python -c '
+import pathlib, shutil
+try:
+    shutil.rmtree(pathlib.Path.home() / "design")
+except FileNotFoundError:
+    pass' 2>&1); then
+        _fail "browser design_pictures" "the pictures of an earlier run could not be removed: ${output}"
+        design=""
+    fi
     for engine in "${ENGINES[@]}"; do
         selection=()
         if [[ -n "${BROWSER_TESTS}" ]]; then
@@ -932,7 +1019,10 @@ group_browser() {
             [[ ${#selection[@]} -eq 0 ]] && continue
         fi
         # each engine signs in to a proxy under the prefix that was never registered
-        fresh_prefix || _fail "browser ${engine} fresh_prefix" "litellm-prefix did not start on a new volume"
+        if ! fresh_prefix; then
+            _fail "browser ${engine} fresh_prefix" "litellm-prefix did not start on a new volume, so no browser test of ${engine} runs"
+            continue
+        fi
         echo "        browser ${engine}: ${selection[*]:-every test}"
         output=$("${COMPOSE[@]}" exec -T browser /opt/venv/bin/pytest -v --tb=short -W error -p no:cacheprovider -k "${engine}" "${selection[@]}" 2>&1)
         status=$?
@@ -951,25 +1041,50 @@ group_browser() {
         fi
     done
     # the pictures of every state of the card in every viewport, for the design review
-    rm -rf "${DESIGN_OUT}"
-    mkdir -p "$(dirname "${DESIGN_OUT}")"
-    "${COMPOSE[@]}" cp browser:/home/tester/design "${DESIGN_OUT}" > /dev/null 2>&1 && echo "        pictures of the layout: ${DESIGN_OUT}"
+    # a removal or a directory that fails ends the capture: no picture is copied
+    # into a directory that still holds those of an earlier run
+    if ! output=$(rm -rf "${DESIGN_OUT}" 2>&1); then
+        _fail "browser design_pictures" "the pictures of an earlier run could not be removed from ${DESIGN_OUT}: ${output}"
+        return
+    fi
+    if ! output=$(mkdir -p "$(dirname "${DESIGN_OUT}")" 2>&1); then
+        _fail "browser design_pictures" "the directory for the pictures of the layout could not be made: ${output}"
+        return
+    fi
+    if [[ -z "${design}" ]]; then
+        return
+    fi
+    if output=$("${COMPOSE[@]}" cp browser:/home/tester/design "${DESIGN_OUT}" 2>&1); then
+        echo "        pictures of the layout: ${DESIGN_OUT}"
+    else
+        _fail "browser design_pictures" "the pictures of the layout could not be copied: ${output}"
+    fi
 }
 
 for group in "${SELECTED[@]}"; do
     CURRENT_GROUP="${group}"
+    echo "==> group ${group}"
+    journal "(group)" start
+    # a reset that fails is a failure of the group, and the group does not run
+    # on logins it cannot claim fresh; --resume then runs it again
+    FAIL_BEFORE=${FAIL}
+    READY=yes
     for need in ${NEEDS[${group}]:-}; do
         if used_up | grep -qx "${need}"; then
-            reset_logins || _fail "reset" "the seeded logins could not be written again"
-            alive litellm || _fail "proxy_alive litellm" "litellm does not answer after the reset"
+            if ! reset_logins; then
+                _fail "reset" "the seeded logins could not be written again, so the group ${group} does not run"
+                READY=""
+            elif ! alive litellm; then
+                _fail "proxy_alive litellm" "litellm does not answer after the reset, so the group ${group} does not run"
+                READY=""
+            fi
             break
         fi
     done
-    echo "==> group ${group}"
-    journal "(group)" start
-    FAIL_BEFORE=${FAIL}
-    "group_${group}"
-    mark_used_up "${USES_UP[${group}]:-}"
+    if [[ -n "${READY}" ]]; then
+        "group_${group}"
+        mark_used_up "${USES_UP[${group}]:-}"
+    fi
     if [[ ${FAIL} -eq ${FAIL_BEFORE} ]]; then
         journal "(group)" pass
     else
@@ -984,3 +1099,4 @@ if [[ ${FAIL} -gt 0 ]]; then
     "${COMPOSE[@]}" logs --tail 60 litellm litellm-prefix openai-simulator proxy
     exit 1
 fi
+exit 0

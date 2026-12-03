@@ -15,51 +15,90 @@
 #     of the environment of the container and of its log
 #   - MYSUBS_PATH moves the page, and several workers keep the path prefix
 #
-# The containers run without network. Needs the built image: `npm run build`.
-# Usage: tests/image-contract.sh [<image>]
+# The containers run without network. The image comes from tests/with-image.sh:
+# `npm run test:image`.
+# Usage: tests/image-contract.sh <image>
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source tests/stack.sh
 
-IMAGE="${1:-mwaeckerlin/litellm}"
+IMAGE="${1:?usage: tests/image-contract.sh <image>, run through npm run test:image}"
 # the base the build pulls; `pull: true` in docker-compose.yml keeps it current
 BASE_IMAGE="ghcr.io/berriai/litellm:main-latest"
 MINIMUM_LITELLM="1.83.0"
 DATA_PATH="/home/nonroot/.litellm/mysubs"
 KEY="image-test-master-key"
-DIRECT="litellm-image-test-direct-$$"
-MOVED="litellm-image-test-moved-$$"
-WORKERS="litellm-image-test-workers-$$"
-AUTH="litellm-image-test-auth-$$"
-DISABLED="litellm-image-test-disabled-$$"
-HARDENED="litellm-image-test-hardened-$$"
-AUTH_OFF="litellm-image-test-auth-off-$$"
+# the containers of the contract, each the 64-digit id that the command which
+# created it printed: a container of another owner is never addressed, and a
+# failed create removes nothing
+DIRECT=""
+MOVED=""
+WORKERS=""
+AUTH=""
+DISABLED=""
+HARDENED=""
+AUTH_OFF=""
 CONFIG_DIR="$(mktemp -d)"
 PASS=0
 FAIL=0
 declare -a FAILED_NAMES
-declare -a CONTAINERS=("${DIRECT}" "${MOVED}" "${WORKERS}")
+declare -a CONTAINERS=()
+# the labels of every container: the run of the machine queue, the owner, and
+# the run of tests/with-image.sh, whose cleanup finds them also after an interruption
+LABELS=(--label "claude.machine-run=${PACTA_LOCK_HOLDER_MACHINE:-}" --label "litellm.e2e-owner=${E2E_OWNER}"
+    --label "litellm.check-run=${E2E_CHECK_RUN:-}")
 
 _pass() { PASS=$((PASS + 1)); echo "  PASS  $1"; }
 _fail() { FAIL=$((FAIL + 1)); FAILED_NAMES+=("$1"); echo "  FAIL  $1: $2"; }
 
+# the EXIT trap: removes every container of the contract by its id; a removal
+# that fails turns a green contract red, a red one keeps its status
 cleanup() {
-    docker rm -f "${CONTAINERS[@]}" >/dev/null 2>&1
+    local status=$? id output
+    # an INT or TERM does not end the removal of the containers
+    trap - EXIT
+    trap '' INT TERM
+    for id in "${CONTAINERS[@]}"; do
+        if ! output=$(docker rm -fv "${id}" 2>&1); then
+            echo "  FAIL  container_removed: the container ${id} could not be removed: ${output}"
+            [[ ${status} -ne 0 ]] || status=1
+        fi
+    done
     rm -rf "${CONFIG_DIR}"
+    exit "${status}"
 }
 trap cleanup EXIT
 
-# created: <name> <file content or -> <docker create options…> — a container of
-# the image, not started, with the content as /tmp/secret, readable by nonroot
+# new_container <variable> <docker create or docker run -d arguments…> — runs the
+# command, and sets the variable to the id on the last line of its output and
+# records it for the removal; any other output is no id, and nothing is recorded
+new_container() {
+    local variable="$1" output last
+    shift
+    printf -v "${variable}" '%s' ""
+    output=$(docker "$@") || return 1
+    last="${output##*$'\n'}"
+    if [[ ! "${last}" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "docker $1 printed no container id: ${output}" >&2
+        return 1
+    fi
+    CONTAINERS+=("${last}")
+    printf -v "${variable}" '%s' "${last}"
+}
+
+# created: <variable> <file content or -> <docker create options…> — a container
+# of the image, not started, with the content as /tmp/secret, readable by
+# nonroot; the variable holds its id
 created() {
-    local name="$1" content="$2"
+    local variable="$1" content="$2" id
     shift 2
-    CONTAINERS+=("${name}")
-    docker create --name "${name}" --network none "$@" "${IMAGE}" >/dev/null || return 1
+    new_container "${variable}" create "${LABELS[@]}" --network none "$@" "${IMAGE}" || return 1
+    id="${!variable}"
     if [[ "${content}" != "-" ]]; then
-        printf '%s' "${content}" > "${CONFIG_DIR}/${name}"
-        chmod 644 "${CONFIG_DIR}/${name}"
-        docker cp "${CONFIG_DIR}/${name}" "${name}:/tmp/secret" >/dev/null || return 1
+        printf '%s' "${content}" > "${CONFIG_DIR}/${id}"
+        chmod 644 "${CONFIG_DIR}/${id}"
+        docker cp "${CONFIG_DIR}/${id}" "${id}:/tmp/secret" >/dev/null || return 1
     fi
 }
 
@@ -79,12 +118,16 @@ ready() {
 # options…> — the proxy has to stop by itself with the text in its log, and
 # without the value of a secret
 secret_refused() {
-    local name="$1" content="$2" expected="$3" output status
+    local name="$1" content="$2" expected="$3" output status secret=""
     shift 3
-    created "${DIRECT}-${name}" "${content}" "$@" || { _fail "${name}" "the container could not be created"; return; }
-    output=$(timeout 300 docker start -a "${DIRECT}-${name}" 2>&1)
-    status=$(docker inspect --format '{{.State.ExitCode}}' "${DIRECT}-${name}")
-    if [[ "${status}" != "0" && "${output}" == *"${expected}"* && "${output}" != *"image-test-secret-value"* ]]; then
+    created secret "${content}" "$@" || { _fail "${name}" "the container could not be created"; return; }
+    output=$(timeout 300 docker start -a "${secret}" 2>&1)
+    # the exit code counts only from a lookup that succeeded and printed a number
+    if ! status=$(docker inspect --format '{{.State.ExitCode}}' "${secret}"); then
+        _fail "${name}" "the exit code of the container ${secret} could not be read"
+        return
+    fi
+    if [[ "${status}" =~ ^[0-9]+$ && "${status}" != "0" && "${output}" == *"${expected}"* && "${output}" != *"image-test-secret-value"* ]]; then
         _pass "${name}"
     else
         _fail "${name}" "exit ${status}: $(tail -n 10 <<< "${output}")"
@@ -93,7 +136,7 @@ secret_refused() {
 
 # in_image: <command…> — runs a command in the image, without network
 in_image() {
-    docker run --rm --network none --entrypoint "$1" "${IMAGE}" "${@:2}" 2>&1
+    docker run --rm "${LABELS[@]}" --network none --entrypoint "$1" "${IMAGE}" "${@:2}" 2>&1
 }
 
 # auth_checks: <container> <name> <path prefix> <mount path> — tests/image/auth_checks.py
@@ -118,11 +161,11 @@ auth_checks() {
 # covers a start of LiteLLM on a loaded machine (about 20 seconds on an idle
 # one); a proxy that keeps running fails the test.
 start_refused() {
-    local name="$1" variable="$2" value="$3" expected="$4" status output
-    CONTAINERS+=("${DIRECT}-${name}")
-    docker run -d --name "${DIRECT}-${name}" --network none -e "LITELLM_MASTER_KEY=${KEY}" -e "${variable}=${value}" "${IMAGE}" >/dev/null
-    status=$(timeout 300 docker wait "${DIRECT}-${name}")
-    output=$(docker logs "${DIRECT}-${name}" 2>&1)
+    local name="$1" variable="$2" value="$3" expected="$4" status output refused=""
+    new_container refused run -d "${LABELS[@]}" --network none -e "LITELLM_MASTER_KEY=${KEY}" -e "${variable}=${value}" "${IMAGE}" \
+        || { _fail "${name}_stops_the_start" "the container could not be started"; return; }
+    status=$(timeout 300 docker wait "${refused}")
+    output=$(docker logs "${refused}" 2>&1)
     if [[ -n "${status}" && "${status}" != "0" && "${output}" == *"${expected}"* ]]; then
         _pass "${name}_stops_the_start"
     else
@@ -133,7 +176,7 @@ start_refused() {
 echo "==> Image contract: ${IMAGE}"
 
 if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
-    _fail "image_present" "${IMAGE} is not built; run npm run build first"
+    _fail "image_present" "${IMAGE} is not built; run the contract through npm run test:image"
 else
     _pass "image_present"
 
@@ -192,8 +235,8 @@ else
     # a configuration that loads litellm-mysubs past the allowlist is refused
     # before LiteLLM starts
     printf 'litellm_settings:\n  callbacks: ["litellm_mysubs.proxy_handler_instance"]\n' > "${CONFIG_DIR}/direct.yaml"
-    docker create --name "${DIRECT}" --network none "${IMAGE}" --config /tmp/direct.yaml --port 4000 >/dev/null
-    docker cp "${CONFIG_DIR}/direct.yaml" "${DIRECT}:/tmp/direct.yaml" >/dev/null
+    new_container DIRECT create "${LABELS[@]}" --network none "${IMAGE}" --config /tmp/direct.yaml --port 4000 \
+        && docker cp "${CONFIG_DIR}/direct.yaml" "${DIRECT}:/tmp/direct.yaml" >/dev/null
     OUTPUT=$(timeout 60 docker start -a "${DIRECT}" 2>&1)
     STATUS=$(docker inspect --format '{{.State.ExitCode}}' "${DIRECT}")
     if [[ "${STATUS}" == "1" && "${OUTPUT}" == *"mysubs_allowlist.proxy_handler_instance"* && "${OUTPUT}" == *MYSUBS_PROVIDERS* ]]; then
@@ -206,11 +249,11 @@ else
     # allowlist does not wrap
     printf '# litellm_mysubs stands in this comment only\nlitellm_settings:\n  callbacks: ["litellm_mysubs.plugin.proxy_handler_instance"]\n' > "${CONFIG_DIR}/module.yaml"
     chmod 644 "${CONFIG_DIR}/module.yaml"
-    CONTAINERS+=("${DIRECT}-module")
-    docker create --name "${DIRECT}-module" --network none "${IMAGE}" --config /tmp/module.yaml --port 4000 >/dev/null
-    docker cp "${CONFIG_DIR}/module.yaml" "${DIRECT}-module:/tmp/module.yaml" >/dev/null
-    OUTPUT=$(timeout 60 docker start -a "${DIRECT}-module" 2>&1)
-    STATUS=$(docker inspect --format '{{.State.ExitCode}}' "${DIRECT}-module")
+    MODULE=""
+    new_container MODULE create "${LABELS[@]}" --network none "${IMAGE}" --config /tmp/module.yaml --port 4000 \
+        && docker cp "${CONFIG_DIR}/module.yaml" "${MODULE}:/tmp/module.yaml" >/dev/null
+    OUTPUT=$(timeout 60 docker start -a "${MODULE}" 2>&1)
+    STATUS=$(docker inspect --format '{{.State.ExitCode}}' "${MODULE}")
     if [[ "${STATUS}" == "1" && "${OUTPUT}" == *"names litellm_mysubs in litellm_settings.callbacks"* ]]; then
         _pass "mysubs_module_refused_by_any_name"
     else
@@ -238,7 +281,7 @@ else
     # same proxy allows ChatGPT through the Codex login alone, so every step of
     # «Sign in with ChatGPT» is refused there. Its master key comes from a file.
     READY=""
-    if created "${MOVED}" "${KEY}" -e LITELLM_MASTER_KEY_FILE=/tmp/secret -e MYSUBS_PATH=/subscriptions -e MYSUBS_PROVIDERS=openai-codex \
+    if created MOVED "${KEY}" -e LITELLM_MASTER_KEY_FILE=/tmp/secret -e MYSUBS_PATH=/subscriptions -e MYSUBS_PROVIDERS=openai-codex \
         && docker start "${MOVED}" >/dev/null && ready "${MOVED}"; then
         READY=yes
     fi
@@ -282,18 +325,20 @@ print(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:4000/subsc
     fi
     # the key of the file opened the page above, and docker inspect and the log
     # carry the name of the file and not the key
-    ENVIRONMENT=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${MOVED}")
-    LOG=$(docker logs "${MOVED}" 2>&1)
-    if [[ -n "${READY}" && "${ENVIRONMENT}" == *"LITELLM_MASTER_KEY_FILE=/tmp/secret"* && "${ENVIRONMENT}" != *"${KEY}"* && "${LOG}" != *"${KEY}"* ]]; then
+    # the absence of the key counts only in a log that could be read
+    LOGGED=yes
+    ENVIRONMENT=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${MOVED}") || LOGGED=""
+    LOG=$(docker logs "${MOVED}" 2>&1) || LOGGED=""
+    if [[ -n "${READY}" && -n "${LOGGED}" && "${ENVIRONMENT}" == *"LITELLM_MASTER_KEY_FILE=/tmp/secret"* && "${ENVIRONMENT}" != *"${KEY}"* && "${LOG}" != *"${KEY}"* ]]; then
         _pass "master_key_from_file"
     else
-        _fail "master_key_from_file" "ready '${READY}'; environment: $(grep MASTER <<< "${ENVIRONMENT}")"
+        _fail "master_key_from_file" "ready '${READY}'; environment and log read: '${LOGGED}'; environment: $(grep MASTER <<< "${ENVIRONMENT}")"
     fi
 
     # several workers under a path prefix: each serves the page at the prefix
     # once, at its address inside the proxy
     READY=""
-    if created "${WORKERS}" - -e "LITELLM_MASTER_KEY=${KEY}" -e NUM_WORKERS=2 -e SERVER_ROOT_PATH=/litellm \
+    if created WORKERS - -e "LITELLM_MASTER_KEY=${KEY}" -e NUM_WORKERS=2 -e SERVER_ROOT_PATH=/litellm \
         && docker start "${WORKERS}" >/dev/null && ready "${WORKERS}"; then
         READY=yes
     fi
@@ -324,7 +369,7 @@ for _ in range(12):
         _fail "auth_checks_under_the_prefix" "the proxy under the prefix did not start"
     fi
     READY=""
-    if created "${AUTH}" - -e "LITELLM_MASTER_KEY=${KEY}" && docker start "${AUTH}" >/dev/null && ready "${AUTH}"; then
+    if created AUTH - -e "LITELLM_MASTER_KEY=${KEY}" && docker start "${AUTH}" >/dev/null && ready "${AUTH}"; then
         READY=yes
     fi
     if [[ -n "${READY}" ]]; then
@@ -350,7 +395,7 @@ except urllib.error.HTTPError as error:
 
     # MYSUBS_DISABLE switches the page off, also through the allowlist
     READY=""
-    if created "${DISABLED}" - -e "LITELLM_MASTER_KEY=${KEY}" -e MYSUBS_DISABLE=1 && docker start "${DISABLED}" >/dev/null && ready "${DISABLED}"; then
+    if created DISABLED - -e "LITELLM_MASTER_KEY=${KEY}" -e MYSUBS_DISABLE=1 && docker start "${DISABLED}" >/dev/null && ready "${DISABLED}"; then
         READY=yes
     fi
     DISABLED_STATUS=$(docker exec "${DISABLED}" python -c "
@@ -369,7 +414,7 @@ except urllib.error.HTTPError as error:
     # MYSUBS_DISABLE_AUTH opens the page to every client: the start warns, and the
     # routes answer without a credential
     READY=""
-    if created "${AUTH_OFF}" - -e "LITELLM_MASTER_KEY=${KEY}" -e MYSUBS_DISABLE_AUTH=1 && docker start "${AUTH_OFF}" >/dev/null && ready "${AUTH_OFF}"; then
+    if created AUTH_OFF - -e "LITELLM_MASTER_KEY=${KEY}" -e MYSUBS_DISABLE_AUTH=1 && docker start "${AUTH_OFF}" >/dev/null && ready "${AUTH_OFF}"; then
         READY=yes
     fi
     OPEN_STATUS=$(docker exec "${AUTH_OFF}" python -c "
@@ -397,11 +442,12 @@ except urllib.error.HTTPError as error:
     # the stub in place of the entrypoint of the image, or with none
     entrypoint_fallback() {
         local name="$1" place="$2" expected="$3" output
-        CONTAINERS+=("${AUTH}-${name}")
-        docker create --name "${AUTH}-${name}" --network none --entrypoint sh "${IMAGE}" /tmp/entrypoint-copy.sh --config /etc/litellm/config.yaml >/dev/null || { _fail "${name}" "the container could not be created"; return; }
-        docker cp "${CONFIG_DIR}/entrypoint-copy.sh" "${AUTH}-${name}:/tmp/entrypoint-copy.sh" >/dev/null
-        [[ "${place}" == "-" ]] || docker cp "${CONFIG_DIR}/upstream-stub.sh" "${AUTH}-${name}:${place}" >/dev/null
-        output=$(timeout 60 docker start -a "${AUTH}-${name}" 2>&1)
+        local fallback=""
+        new_container fallback create "${LABELS[@]}" --network none --entrypoint sh "${IMAGE}" /tmp/entrypoint-copy.sh --config /etc/litellm/config.yaml \
+            || { _fail "${name}" "the container could not be created"; return; }
+        docker cp "${CONFIG_DIR}/entrypoint-copy.sh" "${fallback}:/tmp/entrypoint-copy.sh" >/dev/null
+        [[ "${place}" == "-" ]] || docker cp "${CONFIG_DIR}/upstream-stub.sh" "${fallback}:${place}" >/dev/null
+        output=$(timeout 60 docker start -a "${fallback}" 2>&1)
         if [[ "${output}" == *"${expected}"* ]]; then
             _pass "${name}"
         else
@@ -416,7 +462,7 @@ except urllib.error.HTTPError as error:
     # system, no capability, and writable memory file systems where LiteLLM and
     # the allowlist write
     READY=""
-    if created "${HARDENED}" - -e "LITELLM_MASTER_KEY=${KEY}" --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    if created HARDENED - -e "LITELLM_MASTER_KEY=${KEY}" --read-only --cap-drop ALL --security-opt no-new-privileges:true \
         --tmpfs /tmp --tmpfs /var/lib/litellm:uid=65532,gid=65532 --tmpfs /home/nonroot/.cache:uid=65532,gid=65532 \
         --tmpfs "${DATA_PATH}:uid=65532,gid=65532,mode=700" \
         && docker start "${HARDENED}" >/dev/null && ready "${HARDENED}"; then
@@ -429,7 +475,7 @@ except urllib.error.HTTPError as error:
     fi
 
     # the allowlist and the storage in one process, without a proxy
-    OUTPUT=$(docker run --rm -i --network none --entrypoint python "${IMAGE}" - < tests/image/inprocess_checks.py 2>&1)
+    OUTPUT=$(docker run --rm -i "${LABELS[@]}" --network none --entrypoint python "${IMAGE}" - < tests/image/inprocess_checks.py 2>&1)
     STATUS=$?
     FAILURES=$(grep -c '^FAIL ' <<< "${OUTPUT}")
     if [[ "${STATUS}" == "0" && "${FAILURES}" == "0" && "$(grep -c '^PASS ' <<< "${OUTPUT}")" -gt 0 ]]; then

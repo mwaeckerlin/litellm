@@ -5,7 +5,7 @@
 | Reader | Operators who deploy the image, developers who change it |
 | Subject | The image `mwaeckerlin/litellm`, its allowlist, its volume and its test stack |
 | Basis | `Dockerfile`, `docker-compose.yml`, `files/`, `tests/`, [README.md](README.md), [FEATURES.md](FEATURES.md), [TESTS.md](TESTS.md) |
-| Date | 2026-11-30 |
+| Date | 2026-12-01 |
 
 Every external product is named by its function and mapped to its supplier in section 12.2.
 
@@ -46,11 +46,11 @@ Refused --> Page : 403 naming MYSUBS_PROVIDERS
 | --- | --- | --- |
 | Permitted providers only | a provider outside `MYSUBS_PROVIDERS` cannot be connected, renewed or served | F2 |
 | Persistence | credentials and applied models survive a recreate, owner only | F3 |
-| Visible failure | a dead login answers 401 and is counted per model | F4 |
+| Visible failure | an invalid login answers 401 and is counted per model | F4 |
 | Local by default | the port is published on `127.0.0.1` only | F6 |
 | Behind a path prefix | the UI and the page work under `SERVER_ROOT_PATH`, the clients call `/v1` without it | F7 |
 | Documented plan use | [Sign in with ChatGPT](#sign-in-with-chatgpt) follows the documentation of the [identity service](#identity-service) step by step, its requests stay within the limits of the [plan route](#plan-route), and every documented error and outage of the [identity service](#identity-service) and the [plan route](#plan-route) ends in a defined state with its reason | F8 |
-| Keys out of sight | the master key, the database address and the passwords come from secret files, never from the inspectable environment | F9 |
+| Secret files | the master key, the database address and the passwords come from files; Docker's container configuration holds their paths | F9 |
 
 ### 1.3 Stakeholders
 
@@ -169,9 +169,9 @@ siwc --> volume : siwc.json
 
 ## 6. Runtime View
 
-### 6.1 Dead Login
+### 6.1 Invalid Login
 
-![litellm dead login](doc/litellm-dead-login.svg)
+![Invalid subscription login](doc/litellm-dead-login.svg)
 
 <details>
 <summary>PlantUML source</summary>
@@ -209,7 +209,7 @@ The entrypoint reads the files of `LITELLM_MASTER_KEY_FILE`, `DATABASE_URL_FILE`
 
 ### 7.2 Reverse Proxy
 
-Behind a [reverse proxy](#reverse-proxy) the container carries `SERVER_ROOT_PATH`, such as `/litellm`, and the reverse proxy forwards that prefix unchanged to port 4000; the browser of the proxy administrator reaches the UI and the page there, the clients and the [metrics collector](#metrics-collector) reach the container on its own network without the prefix (README, «Behind a Reverse Proxy», with the routes). The test stack runs that route in the [reverse proxy](#reverse-proxy) in front of `litellm-prefix`.
+Behind a [reverse proxy](#reverse-proxy) the container carries `SERVER_ROOT_PATH`, such as `/litellm`, and the reverse proxy forwards that prefix unchanged to port 4000; the browser of the proxy administrator reaches the UI and the page there, the clients and the [metrics collector](#metrics-collector) reach the container on its own network without the prefix (README, «Reverse proxy», with the routes). The test stack runs that route in the [reverse proxy](#reverse-proxy) in front of `litellm-prefix`.
 
 ### 7.3 Images
 
@@ -219,7 +219,7 @@ The shared workflow of `mwaeckerlin/scratch` builds the image on every push to `
 
 ### 8.1 Secrets
 
-The master key, the database address with its password, the password of the UI and the client secret of its OpenID Connect come from secret files (`<name>_FILE`), which the entrypoint reads into the environment of the [model proxy](#model-proxy) alone; `docker inspect` shows the path. The subscription tokens live in `credentials.json` on the volume, mode `0600`; the [subscription plugin](#subscription-plugin) refuses to read the file with looser permissions. The tokens of [Sign in with ChatGPT](#sign-in-with-chatgpt) live in `siwc.json` beside it, under the same rules, and every change of that file runs under the lock file of the plugin, held no longer than one bounded call to the [identity service](#identity-service).
+The master key, the database address with its password, the UI password and its OpenID Connect client secret can come from secret files (`<name>_FILE`). The entrypoint exports their contents for the [model proxy](#model-proxy); `docker inspect` shows the configured paths. The subscription tokens live in `credentials.json` on the volume with mode `0600`; the [subscription plugin](#subscription-plugin) refuses to read it with looser permissions. [Sign in with ChatGPT](#sign-in-with-chatgpt) uses `siwc.json` beside it under the same permission rules. The plugin's file lock serializes each change, including token renewal. Each sign-in API call has a deadline; waiting for the file lock has a separate deadline.
 
 ### 8.2 Configuration
 
@@ -227,21 +227,23 @@ The master key, the database address with its password, the password of the UI a
 
 ### 8.3 Tests
 
-`npm test` runs the register guard, the compose contract, the image contract without network and the end-to-end stack, each group also after a red one; [TESTS.md](TESTS.md) maps each test to its feature.
+`npm test` runs `docs`, `compose`, `run-all`, `ownership`, `audit`, `image` and `e2e` in order, continuing after a failure. The runner contract checks that order and its CLI ranges; ownership contracts exercise the real helpers with controlled Docker responses. [TESTS.md](TESTS.md) maps the product tests to their features and lists the runner contracts separately.
+
+`tests/with-image.sh` builds a private check image and holds the checkout's check lock through the image contract or audit and cleanup. Containers carry owner and per-run labels, so removal addresses that run's containers by ID. The E2E stack uses its own project, private image and lock. Cleanup discovers volumes and networks by project label and exact name prefix as well as checking containers. Failed observations, foreign owners and missing labels prevent removal. Image lookup and Docker removal failures propagate, while a pre-existing failing status stays intact. Cleanup ignores further INT and TERM signals while it completes; the lock remains held until that cleanup ends.
 
 ## 9. Architecture Decisions
 
 ### 9.1 Allowlist by Wrapping
 
-The [subscription plugin](#subscription-plugin) has no setting to limit its providers. Wrapping its provider check, login flow, stores, cards and stored models at load time keeps the installed package unchanged, so a new version is a change of `requirements.txt`, and the image test proves that the version in the image is the pinned one. After the wraps the start checks that every concrete credential store class has a wrapped `get` and `set` and stops otherwise, so a store class a newer version adds cannot hand out a credential of a refused provider unnoticed. The one wrap of `admin_dependency`, which litellm-mysubs and the module for «Sign in with ChatGPT» both put on every route, adds the refusal of a cross-site request that only the session cookie authenticates (README, «Security Trade-offs»).
+The [subscription plugin](#subscription-plugin) has no setting to limit its providers. Wrapping its provider check, login flow, stores, cards and stored models at load time keeps the installed package unchanged, so a new version is a change of `requirements.txt`, and the image test proves that the version in the image is the pinned one. After the wraps the start checks that every concrete credential store class has a wrapped `get` and `set` and stops otherwise, so a store class a newer version adds cannot hand out a credential of a refused provider unnoticed. The one wrap of `admin_dependency`, which litellm-mysubs and the module for «Sign in with ChatGPT» both put on every route, adds the refusal of a cross-site request that only the session cookie authenticates (README, «Security»).
 
 ### 9.2 Metrics of the Image
 
-The [model proxy](#model-proxy) counts a failed call in `litellm_deployment_failure_responses` only from the failure handler of a call it made to the deployment itself, and drops a 401 as an invalid key of the caller; the [subscription plugin](#subscription-plugin) answers the call in place of the Router, so that metric stays empty for every subscription model (README, «Metrics», with file and line). The image therefore registers `litellm_mysubs_connected`, read from the credential store at every scrape, and `litellm_mysubs_failed_requests_total`, counted in the failure hook the proxy awaits for every failed request, both in the registry the proxy renders at `/metrics/`. The counter leaves out every request that did not pass the authentication of the proxy and every refusal of the proxy itself, so a wrong key of a client does not read as a dead subscription.
+The [model proxy](#model-proxy) counts a failed call in `litellm_deployment_failure_responses` only from the failure handler of a call it made to the deployment itself, and drops a 401 as an invalid key of the caller; the [subscription plugin](#subscription-plugin) answers the call in place of the Router, so that metric stays empty for every subscription model (README, «Metrics», with file and line). The image therefore registers `litellm_mysubs_connected`, read from the credential store at every scrape, and `litellm_mysubs_failed_requests_total`, counted in the failure hook the proxy awaits for every failed request, both in the registry the proxy renders at `/metrics/`. The counter leaves out every request that did not pass the authentication of the proxy and every refusal of the proxy itself, so a wrong client key does not appear as an invalid subscription.
 
 ### 9.3 Page Under the Path Prefix
 
-The [subscription plugin](#subscription-plugin) writes every address of its page from `MYSUBS_PATH` and mounts the page there, while the [model proxy](#model-proxy) routes a request only after removing `SERVER_ROOT_PATH`; with both left as they are, the forms of the page would point outside the prefix, where neither the reverse proxy nor the session cookie of the UI reaches. The image hands the plugin the prefixed address for its links and mounts the page at `MYSUBS_PATH` inside the proxy, a wrap of the plugin's `mount` like the wraps of 9.1, so the plugin stays unchanged (README, «Path Prefix»).
+The [subscription plugin](#subscription-plugin) writes every address of its page from `MYSUBS_PATH` and mounts the page there, while the [model proxy](#model-proxy) routes a request only after removing `SERVER_ROOT_PATH`; with both left as they are, the forms of the page would point outside the prefix, where neither the reverse proxy nor the session cookie of the UI reaches. The image hands the plugin the prefixed address for its links and mounts the page at `MYSUBS_PATH` inside the proxy, a wrap of the plugin's `mount` like the wraps of 9.1, so the plugin stays unchanged (README, «Path prefix»).
 
 ### 9.4 Sign in with ChatGPT
 
@@ -265,9 +267,10 @@ The [identity service](#identity-service) documents [Sign in with ChatGPT](#sign
 | A client sends a system message, sampling fields, tools and an image to a plan model | the request reaches the plan route without the refused fields, tool calls and results pass both ways | `tests/run-e2e.sh` |
 | The plan is exhausted, or the user is not eligible | 429 with the link to the usage settings, 403 with the code of the plan route | `tests/run-e2e.sh` |
 | A `siwc.json` from an older backup | 401 to the client, sign-in ended, `litellm_mysubs_connected{provider="openai-siwc"}` 0, failures counted | `tests/run-e2e.sh` |
-| A sign-in goes wrong at one documented point (declined, a foreign ID token, another client or account, no plan scope, an old or incomplete address) | the reason above the cards, nothing stored | `tests/run-e2e.sh` |
+| A sign-in is rejected (declined, a foreign ID token, another client or account, an old or incomplete address) | the reason above the cards, existing registration unchanged | `tests/run-e2e.sh` |
+| OpenAI grants no plan scope | registration saved without a usable token pair, request to sign in again and grant plan access | `tests/run-e2e.sh` |
 | The [identity service](#identity-service) fails, breaks the connection or stays silent during a renewal or the sign-out, or the [plan route](#plan-route) during a request | 503 with the reason and the sign-in kept, or the sign-out done with a notice; the next renewal succeeds | `tests/run-e2e.sh` |
-| A client asks for a plan model after «Sign out» while the Codex login is connected | 404, no other subscription answers | `tests/e2e/browser`, `tests/run-e2e.sh` |
+| A client asks for a plan model after «Sign out» while the Codex login is connected | 400 «Invalid model name», no other subscription answers | `tests/e2e/browser`, `tests/run-e2e.sh` |
 | A secret file is missing, empty or set beside its variable | the start stops with the variable and the path, without the value | `tests/image-contract.sh` |
 | The same image behind Traefik with the route of the README | the UI, its sign-in with `UI_USERNAME` and `UI_PASSWORD`, and the page work under the prefix, Traefik routes nothing else | `tests/e2e/browser`, `tests/run-e2e.sh` |
 

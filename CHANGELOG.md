@@ -1,4 +1,9 @@
-# Changelog
+- 2026-12-03 **1.0.6**
+    - The "Use your ChatGPT plan" card explains how to sign in through the new window, paste the full callback address and manage ChatGPT plan usage.
+    - `npm test` runs seven groups, including runner and ownership contracts, and reports failed groups after continuing through the selected range.
+    - Image checks and audits build a checkout-private reference and keep its lock through cleanup. E2E uses a private product image and checks container, volume and network ownership before changing its stack.
+    - Failed Docker observations and removal failures fail their checks. Synchronization requires successful checksum, copy and restart operations; browser capture rejects failed removal of earlier pictures, failed creation of its host output directory or failed copying.
+    - A further INT or TERM cannot end cleanup early or release its lock. Four controlled second-TERM cases cover the image wrapper, audit, image contract and E2E runner.
 
 - 2026-12-01 **1.0.5**
     - A push never cancels a run that a person started by hand

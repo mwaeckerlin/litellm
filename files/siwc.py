@@ -1241,11 +1241,11 @@ or credits balance, through OpenAI&rsquo;s own sign-in for open-source apps.</p>
     <form method="post" action="{base}/siwc/connect" data-connect="{provider}">
       <button class="primary">Continue with ChatGPT</button>
     </form>
-    <span class="muted">sign in on the window that opens</span>
+    <span class="muted">Use the new window to sign in.</span>
   </li>
   <li>
-    <p class="muted">The window will show <em>&laquo;can&rsquo;t reach this page&raquo;</em>,
-    as expected. Copy the address from its address bar and paste it here:</p>
+    <p class="muted">After sign-in, the window opens a local callback address.
+    Copy the full address and paste it here, even if the page does not load:</p>
     <form method="post" action="{base}/siwc/paste" class="paste">
       <input name="pasted" placeholder="http://127.0.0.1:1455/auth/callback?code=…" autocomplete="off">
       <button>Finish</button>
@@ -1278,7 +1278,7 @@ _ROW = """<tr>
 </tr>"""
 
 _USAGE = """
-<p class="muted">The use of your plan and the limits of this app stand in ChatGPT:
+<p class="muted">Manage your plan usage and this app&rsquo;s limits in ChatGPT:
 <a href="{url}" target="_blank" rel="noopener">Manage usage</a></p>
 """
 
