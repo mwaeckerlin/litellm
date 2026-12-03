@@ -1,3 +1,7 @@
+- 2026-12-03 **1.0.7**
+    - The first published image with the changes of 1.0.6: the build of 1.0.6 stopped at its dependency audit and published no image.
+    - Fix: the image carries semver 3.1.3 in place of the 3.1.0 of the LiteLLM base image, whose version bump a long version string could hold up (CVE-2026-140095); LiteLLM does not call that function.
+
 - 2026-12-03 **1.0.6**
     - The "Use your ChatGPT plan" card explains how to sign in through the new window, paste the full callback address and manage ChatGPT plan usage.
     - `npm test` runs seven groups, including runner and ownership contracts, and reports failed groups after continuing through the selected range.

@@ -8,7 +8,7 @@ USER auditor
 COPY --from=main requirements.txt /audit/image.txt
 COPY --from=browser requirements.txt /audit/browser.txt
 COPY --from=installed installed.txt /audit/installed.txt
-# the pinned litellm-mysubs carries hashes
+# the pinned packages carry hashes
 RUN pip-audit --disable-pip --require-hashes -r /audit/image.txt
 RUN pip-audit -r /audit/browser.txt
 # the packages of the image are exact versions already, so nothing is resolved

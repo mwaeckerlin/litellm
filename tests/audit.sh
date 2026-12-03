@@ -2,7 +2,7 @@
 # Audit of the Python packages with pip-audit in a throwaway container, no
 # cache, so the advisories are current:
 #
-#   - requirements.txt, the pinned litellm-mysubs with its hashes
+#   - requirements.txt, the pinned litellm-mysubs and semver with their hashes
 #   - tests/e2e/browser/requirements.txt, the packages of the browser suite
 #   - every package the built image carries, LiteLLM and its dependencies
 #     included, listed from the image itself
