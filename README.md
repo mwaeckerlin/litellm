@@ -263,6 +263,16 @@ Limitation: with `PROMETHEUS_MULTIPROC_DIR`, LiteLLM renders `/metrics` from the
 - **`MYSUBS_DISABLE_AUTH=1`** switches off the administrator check of the subscription page (litellm-mysubs, `ui/auth.py`). The image never sets it, and with it set the start prints a warning to stderr. The consequence: the page and all its routes, those of «Sign in with ChatGPT» included, are open to every client that reaches the port, so each of them can connect, use and disconnect the subscription, and the cross-site check of the previous bullet is off. Set it only where no network but the administrator's reaches the proxy.
 - **`MYSUBS_PROVIDERS`** with `anthropic` or `google-antigravity` connects subscriptions whose providers forbid their login in third-party tools (see [Provider terms](#provider-terms)).
 
+#### Security workarounds
+
+This section is the register of the workarounds. Each one has a `SECURITY-WORKAROUND:` marker in [requirements.txt](requirements.txt) with its advisory, the fixed version, the condition of its removal and its review date. `npm run test:audit` audits every package of the built image and turns red on an advisory that no workaround fixes. The image installs `requirements.txt` with `--require-hashes`, which accepts only exact versions, so a workaround pins its fixed version with the hashes of PyPI and is raised by hand when a newer release is wanted.
+
+| Package | Advisory | In the image | Until |
+| --- | --- | --- | --- |
+| semver | CVE-2026-140095 (GHSA-3qgw-g8j9-rcg4) | 3.1.3, fixed; the LiteLLM base image carries 3.1.0, and LiteLLM does not call the affected `bump_build()` | the base image carries semver 3.1.3 or newer |
+
+All markers carry the review date 2026-12-29.
+
 ## Development
 
 ```bash

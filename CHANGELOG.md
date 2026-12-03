@@ -1,3 +1,6 @@
+- 2026-12-03 **1.0.8**
+    - README: the security workaround for semver stands in a register with its advisory, the condition of its removal and its review date.
+
 - 2026-12-03 **1.0.7**
     - The first published image with the changes of 1.0.6: the build of 1.0.6 stopped at its dependency audit and published no image.
     - Fix: the image carries semver 3.1.3 in place of the 3.1.0 of the LiteLLM base image, whose version bump a long version string could hold up (CVE-2026-140095); LiteLLM does not call that function.
