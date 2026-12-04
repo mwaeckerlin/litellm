@@ -1,3 +1,6 @@
+- 2026-12-03 **1.0.9**
+    - The image installs the latest litellm-mysubs and the latest semver, 3.1.3 or newer, in place of the exact versions with hashes; the image test checks that semver is at least 3.1.3.
+
 - 2026-12-03 **1.0.8**
     - README: the security workaround for semver stands in a register with its advisory, the condition of its removal and its review date.
 

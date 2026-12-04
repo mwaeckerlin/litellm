@@ -64,7 +64,7 @@ Refused --> Page : 403 naming MYSUBS_PROVIDERS
 ## 2. Architecture Constraints
 
 - The image builds on the official image of the [model proxy](#model-proxy), `ghcr.io/berriai/litellm:main-latest`, which ships no `mwaeckerlin/…` equivalent.
-- The [subscription plugin](#subscription-plugin) comes from the [package index](#package-index) in one pinned version with its hashes, and is not changed.
+- The [subscription plugin](#subscription-plugin) comes from the [package index](#package-index) in its latest release, and is not changed.
 - The container runs as the unprivileged user `nonroot` of the base image; data lives on a named volume.
 - Every setting is an environment variable with a default.
 
@@ -235,7 +235,7 @@ The master key, the database address with its password, the UI password and its 
 
 ### 9.1 Allowlist by Wrapping
 
-The [subscription plugin](#subscription-plugin) has no setting to limit its providers. Wrapping its provider check, login flow, stores, cards and stored models at load time keeps the installed package unchanged, so a new version is a change of `requirements.txt`, and the image test proves that the version in the image is the pinned one. After the wraps the start checks that every concrete credential store class has a wrapped `get` and `set` and stops otherwise, so a store class a newer version adds cannot hand out a credential of a refused provider unnoticed. The one wrap of `admin_dependency`, which litellm-mysubs and the module for «Sign in with ChatGPT» both put on every route, adds the refusal of a cross-site request that only the session cookie authenticates (README, «Security»).
+The [subscription plugin](#subscription-plugin) has no setting to limit its providers. Wrapping its provider check, login flow, stores, cards and stored models at load time keeps the installed package unchanged, and every build takes the latest release. A wrap that fails on a renamed internal of a new release leaves the plugin switched off. After the wraps the start checks that every concrete credential store class has a wrapped `get` and `set` and stops otherwise, so a store class a newer version adds cannot hand out a credential of a refused provider unnoticed. The one wrap of `admin_dependency`, which litellm-mysubs and the module for «Sign in with ChatGPT» both put on every route, adds the refusal of a cross-site request that only the session cookie authenticates (README, «Security»).
 
 ### 9.2 Metrics of the Image
 

@@ -6,7 +6,7 @@ USER root
 COPY requirements.txt /tmp/mysubs/requirements.txt
 # pip exists only for this install: the base image ships none, and the runtime
 # stays as upstream built it
-RUN --mount=type=cache,target=/root/.cache/pip,uid=0,gid=0 python -m ensurepip && python -m pip install --no-deps --require-hashes -r /tmp/mysubs/requirements.txt && python -m pip uninstall --yes pip
+RUN --mount=type=cache,target=/root/.cache/pip,uid=0,gid=0 python -m ensurepip && python -m pip install --no-deps -r /tmp/mysubs/requirements.txt && python -m pip uninstall --yes pip
 COPY files/mysubs_allowlist.py /usr/local/lib/mwaeckerlin/mysubs_allowlist.py
 COPY files/siwc.py /usr/local/lib/mwaeckerlin/siwc.py
 COPY files/config.yaml /etc/litellm/config.yaml

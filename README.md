@@ -265,11 +265,11 @@ Limitation: with `PROMETHEUS_MULTIPROC_DIR`, LiteLLM renders `/metrics` from the
 
 #### Security workarounds
 
-This section is the register of the workarounds. Each one has a `SECURITY-WORKAROUND:` marker in [requirements.txt](requirements.txt) with its advisory, the fixed version, the condition of its removal and its review date. `npm run test:audit` audits every package of the built image and turns red on an advisory that no workaround fixes. The image installs `requirements.txt` with `--require-hashes`, which accepts only exact versions, so a workaround pins its fixed version with the hashes of PyPI and is raised by hand when a newer release is wanted.
+This section is the register of the workarounds. Each one has a `SECURITY-WORKAROUND:` marker in [requirements.txt](requirements.txt) with its advisory, the fixed version, the condition of its removal and its review date. A workaround requires the fixed version as its lower bound, so the build installs the latest release of the package over the vulnerable one of the base image. The image contract checks that the image carries at least that version, and `npm run test:audit` audits every package of the built image and turns red on an advisory that no workaround fixes.
 
 | Package | Advisory | In the image | Until |
 | --- | --- | --- | --- |
-| semver | CVE-2026-140095 (GHSA-3qgw-g8j9-rcg4) | 3.1.3, fixed; the LiteLLM base image carries 3.1.0, and LiteLLM does not call the affected `bump_build()` | the base image carries semver 3.1.3 or newer |
+| semver | CVE-2026-140095 (GHSA-3qgw-g8j9-rcg4) | the latest release, 3.1.3 or newer; the LiteLLM base image carries 3.1.0, and LiteLLM does not call the affected `bump_build()` | the base image carries semver 3.1.3 or newer |
 
 All markers carry the review date 2026-12-29.
 
@@ -284,11 +284,11 @@ npm test
 
 `npm run test:e2e -- --only <group>`, `--keep`, `--reuse`, `--sync`, `--sync-from` and `--resume` select or continue work on the test stack, as [TESTS.md](TESTS.md) explains. A checkout lock serializes commands for that stack, including reuse and removal. Cleanup checks container, volume and network owners before removing resources. A failed listing or a foreign or missing owner preserves the stack. Docker removal failures turn a successful run into a failure and preserve an earlier failure status.
 
-The suite checks the feature and test registers, Compose wiring, the test runner, resource ownership, Python dependencies and packages from the built image. The image contract checks the official base layers, LiteLLM 1.83 or newer, pinned plugin, unprivileged user, refused settings, secret files, mount path and multiple workers. E2E checks use the image directly and behind Traefik, with simulated OpenAI responses under the real hostnames on networks without an external route. [TESTS.md](TESTS.md) records the individual checks and their limits.
+The suite checks the feature and test registers, Compose wiring, the test runner, resource ownership, Python dependencies and packages from the built image. The image contract checks the official base layers, LiteLLM 1.83 or newer, the plugin, semver 3.1.3 or newer, unprivileged user, refused settings, secret files, mount path and multiple workers. E2E checks use the image directly and behind Traefik, with simulated OpenAI responses under the real hostnames on networks without an external route. [TESTS.md](TESTS.md) records the individual checks and their limits.
 
 `npm run test:audit` lists every package the built image carries from its metadata and audits that list, the browser requirements and `requirements.txt` with pip-audit in a throwaway container; a reported vulnerability fails it. The audit covers the packages of the official base image, so it turns red on a vulnerability of a package of the base image, and stays red until the base moves to a release that fixes it; the image builds on `main-latest`, so a new build takes the newest base. Limits: the list holds exact versions without hashes, so pip-audit warns about the missing hashes, and a package of the base image that PyPI does not publish, such as `litellm-admin-mcp`, is named by pip-audit as not audited.
 
-litellm-mysubs is pinned in [requirements.txt](requirements.txt), version 0.1.19 with the SHA-256 hashes PyPI publishes for its wheel and source archive; a new version is a change of that file. The base image stays `ghcr.io/berriai/litellm:main-latest`, so every build takes the current LiteLLM.
+[requirements.txt](requirements.txt) names litellm-mysubs without a version, so every build installs its latest release. The base image stays `ghcr.io/berriai/litellm:main-latest`, so every build takes the current LiteLLM.
 
 GitHub Actions ([.github/workflows/docker.yml](.github/workflows/docker.yml)) builds the image for amd64 and arm64 on every push to `master` and in its hourly check, runs `npm test`, and publishes it on Docker Hub with the reusable workflow of [mwaeckerlin/scratch](https://github.com/mwaeckerlin/scratch), as `latest`, `YYYYMMDD`, `<version>` and `<version>-YYYYMMDD`, the version taken from `package.json`.
 
@@ -328,4 +328,4 @@ litellm-mysubs knows its providers from one closed tuple (`PROVIDER_IDS` in `cre
 
 | Marker | Place | Removal |
 | --- | --- | --- |
-| `WORKAROUND:` litellm-mysubs 0.1.19, `ui/app.py`, `_SHELL`: the four top-level `const` of the page script stop it when the key box writes a step's answer over the page, so the image declares them with `var`; since 2026-11-30 | `files/siwc.py`, `install` | when a pinned version declares them otherwise, the start stops with `WorkaroundError`, and the block goes |
+| `WORKAROUND:` litellm-mysubs 0.1.19, `ui/app.py`, `_SHELL`: the four top-level `const` of the page script stop it when the key box writes a step's answer over the page, so the image declares them with `var`; since 2026-11-30 | `files/siwc.py`, `install` | when an installed version declares them otherwise, the start stops with `WorkaroundError`, and the block goes |

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Image contract: the built image runs the LiteLLM release it ships, with
-# litellm-mysubs in the pinned version and the provider allowlist.
+# litellm-mysubs and the provider allowlist.
 #
 #   - the image builds on the layers of the official LiteLLM image the build
 #     pulled, and that LiteLLM is 1.83 or newer
-#   - litellm-mysubs is the version requirements.txt pins
+#   - litellm-mysubs is installed, and semver is at least the lower bound of
+#     requirements.txt
 #   - the image runs as nonroot, the credentials directory belongs to it
 #     alone, and MYSUBS_PATH and MYSUBS_PROVIDERS carry their defaults
 #   - a configuration that names litellm_mysubs directly, an unknown provider
@@ -192,10 +193,9 @@ else
         _fail "official_litellm_base" "${IMAGE} is not built on the layers of ${BASE_IMAGE}"
     fi
 
-    VERSIONS=$(in_image python -c 'import importlib.metadata as m; print(m.version("litellm"), m.version("litellm-mysubs"))')
-    LITELLM_VERSION="${VERSIONS%% *}"
-    MYSUBS_VERSION="${VERSIONS##* }"
-    echo "        LiteLLM in the image: ${LITELLM_VERSION}, litellm-mysubs: ${MYSUBS_VERSION}"
+    VERSIONS=$(in_image python -c 'import importlib.metadata as m; print(m.version("litellm"), m.version("litellm-mysubs"), m.version("semver"))')
+    read -r LITELLM_VERSION MYSUBS_VERSION SEMVER_VERSION <<< "${VERSIONS}"
+    echo "        LiteLLM in the image: ${LITELLM_VERSION}, litellm-mysubs: ${MYSUBS_VERSION}, semver: ${SEMVER_VERSION}"
     if [[ "${LITELLM_VERSION}" =~ ^[0-9]+\.[0-9]+ ]] \
         && [[ "$(printf '%s\n%s\n' "${MINIMUM_LITELLM}" "${LITELLM_VERSION}" | sort -V | head -n 1)" == "${MINIMUM_LITELLM}" ]]; then
         _pass "litellm_version_at_least_1_83"
@@ -203,11 +203,19 @@ else
         _fail "litellm_version_at_least_1_83" "LiteLLM ${VERSIONS} is older than ${MINIMUM_LITELLM}"
     fi
 
-    PINNED=$(grep -oE '^litellm-mysubs==[^ ]+' requirements.txt | cut -d= -f3)
-    if [[ -n "${PINNED}" && "${MYSUBS_VERSION}" == "${PINNED}" ]]; then
-        _pass "mysubs_version_pinned"
+    if [[ "${MYSUBS_VERSION}" =~ ^[0-9]+\.[0-9]+ ]]; then
+        _pass "mysubs_installed"
     else
-        _fail "mysubs_version_pinned" "image has '${MYSUBS_VERSION}', requirements.txt pins '${PINNED}'"
+        _fail "mysubs_installed" "litellm-mysubs in the image: '${MYSUBS_VERSION}'"
+    fi
+
+    # the lower bound of the security workaround (README, «Security workarounds»)
+    MINIMUM_SEMVER=$(grep -oE '^semver>=[0-9][^ ]*' requirements.txt | cut -d= -f2)
+    if [[ -n "${MINIMUM_SEMVER}" && "${SEMVER_VERSION}" =~ ^[0-9]+\.[0-9]+ ]] \
+        && [[ "$(printf '%s\n%s\n' "${MINIMUM_SEMVER}" "${SEMVER_VERSION}" | sort -V | head -n 1)" == "${MINIMUM_SEMVER}" ]]; then
+        _pass "semver_at_least_required"
+    else
+        _fail "semver_at_least_required" "semver in the image: '${SEMVER_VERSION}', requirements.txt requires '>=${MINIMUM_SEMVER}'"
     fi
 
     USER_NAME=$(docker image inspect --format '{{.Config.User}}' "${IMAGE}")

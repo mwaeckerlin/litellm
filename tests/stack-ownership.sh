@@ -917,7 +917,7 @@ case "$1" in
         if [[ "$1" == run && " $* " != *" -d "* ]]; then
             # a run of the image itself: the versions, the user, the data directory, the in-process checks
             case "$*" in
-                *'m.version("litellm")'*) echo "1.84.0 ${FAKE_MYSUBS_VERSION}" ;;
+                *'m.version("litellm")'*) echo "1.84.0 0.1.19 ${FAKE_SEMVER_VERSION}" ;;
                 *"os.getuid()"*) echo "65532" ;;
                 *"os.stat"*) echo "700 nonroot" ;;
                 *" - "*|*" -") cat > /dev/null; echo "PASS in_process" ;;
@@ -989,7 +989,7 @@ esac
 exit 0
 CONTRACT
 chmod +x "${WORK}/contract-bin/docker"
-export FAKE_MYSUBS_VERSION="$(grep -oE '^litellm-mysubs==[^ ]+' "${ROOT}/requirements.txt" | cut -d= -f3)"
+export FAKE_SEMVER_VERSION="$(grep -oE '^semver>=[0-9][^ ]*' "${ROOT}/requirements.txt" | cut -d= -f2)"
 # _contract_green [<script>]: the real image contract, or a copy of it, with the
 # answering fake; through tests/with-image.sh when CONTRACT_WRAPPER is set
 _contract_green() {
@@ -1024,6 +1024,18 @@ if [[ ${STATUS} -ne 0 && "${OUTPUT}" == *"FAIL  master_key_from_file: "*"environ
     _pass "image_contract_fails_the_master_key_check_when_the_log_cannot_be_read"
 else
     _fail "image_contract_fails_the_master_key_check_when_the_log_cannot_be_read" "exit ${STATUS}: $(grep -E '^  FAIL  master' <<< "${OUTPUT}")"
+fi
+# a semver below the lower bound of requirements.txt fails its check, a newer
+# release than the bound passes it
+FAKE_SEMVER_VERSION=3.1.0 _contract_green
+BELOW_STATUS=${STATUS}
+BELOW_OUTPUT="${OUTPUT}"
+FAKE_SEMVER_VERSION=3.10.0 _contract_green
+if [[ ${BELOW_STATUS} -ne 0 && "${BELOW_OUTPUT}" == *"FAIL  semver_at_least_required: semver in the image: '3.1.0'"* \
+    && ${STATUS} -eq 0 && "${OUTPUT}" == *"PASS  semver_at_least_required"* ]]; then
+    _pass "image_contract_fails_a_semver_below_the_lower_bound_and_passes_a_newer_one"
+else
+    _fail "image_contract_fails_a_semver_below_the_lower_bound_and_passes_a_newer_one" "below: exit ${BELOW_STATUS}, $(grep -E '^  (PASS|FAIL)  semver' <<< "${BELOW_OUTPUT}"); newer: exit ${STATUS}, $(grep -E '^  (PASS|FAIL)  semver' <<< "${OUTPUT}")"
 fi
 # green plus a container that cannot be removed: red on the real contract, and
 # green on a mutant that discards the status of its cleanup, so the case can tell them apart
